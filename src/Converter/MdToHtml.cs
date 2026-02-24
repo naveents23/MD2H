@@ -84,6 +84,7 @@ namespace Md2h {
                   mdata.Add ([.. data]);
                }
                mHtml.AddBody (new Table (mTH, mdata));
+               mTH = []; mTD.Clear (); mdata = [];
             } else ProcessParagraph ();
          }
          return mHtml;
@@ -108,8 +109,8 @@ namespace Md2h {
 
       private void ProcessCodeBlock (string v) {
          string[] csharp = ["cs", "csharp"];
-         string[] angular = ["ts", "ng", "angular", "ang","typescript"];
-         string[] js = ["js","javascript"];
+         string[] angular = ["ts", "ng", "angular", "ang", "typescript"];
+         string[] js = ["js", "javascript"];
          string[] html = ["html", "htm"];
          string[] css = ["css"];
          if (mCodeBlockLanguage.ContainsIc (csharp)) {
@@ -205,7 +206,7 @@ namespace Md2h {
       public string Line {
          get => mL;
          set {
-            var rawTxt = value.TrimEnd();
+            var rawTxt = value.TrimEnd ();
             if (Regex.IsMatch (rawTxt, mBreak)) {
                mL = "";
                IsBreakLine = true;
