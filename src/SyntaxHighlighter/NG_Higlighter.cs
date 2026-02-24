@@ -70,7 +70,7 @@ namespace Md2h {
                sb.Append (UtilsSynHL.HtmlEncode (source.Substring (last, m.Index - last)));
             }
 
-            var token = m.Value.Trim ();
+            var token = m.Value.TrimEnd ();
             sb.Append (UtilsSynHL.Wrap (token, DetermineClass (m, token)));
 
             last = m.Index + m.Length;

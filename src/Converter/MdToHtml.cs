@@ -66,7 +66,7 @@ namespace Md2h {
             } else if (IsCodeBlock (Line)) {
                if (Line.Length > 3) mCodeBlockLanguage = Line[3..]; // Capture code block language for syntax highlighter
                while (enumerator.MoveNext ()) {
-                  var current = enumerator.Current.ToString ()?.Trim ()!;
+                  var current = enumerator.Current.ToString ()?.TrimEnd ()!;
                   if (IsCodeBlock (current)) break;
                   sb.AppendLine (current);
                }
