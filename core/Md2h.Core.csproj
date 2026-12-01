@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The MD2H engine: Markdown parser, HTML renderer, syntax highlighters and site builder.
+       Used by the md2h command line (src/) and the editor (editor/). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Md2h</RootNamespace>
+    <AssemblyName>Md2h.Core</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Asset\JS.js" />
+    <EmbeddedResource Include="Asset\Style.css" />
+  </ItemGroup>
+
+</Project>
