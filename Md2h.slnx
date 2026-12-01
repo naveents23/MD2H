@@ -1,4 +1,5 @@
 <Solution>
   <Folder Name="/Solution Items/" />
   <Project Path="src/Md2h.csproj" />
+  <Project Path="editor/Md2h.Editor.csproj" />
 </Solution>

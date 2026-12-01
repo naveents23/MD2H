@@ -44,8 +44,8 @@ public static class Util {
                       <pre class=""code-block""><code>{code}</code></pre>
          </div>";
    }
-   public static string Image (string altName, string location) {
-      return @$"<img src= ""{"../Img/" + location}"" alt =""{altName}"" />";
+   public static string Image (string altName, string location, string prefix = "../Img/") {
+      return @$"<img src= ""{prefix + location}"" alt =""{altName}"" />";
    }
 
    public static string BlockQuote (string text) {

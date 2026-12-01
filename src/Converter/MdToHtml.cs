@@ -11,17 +11,54 @@ namespace Md2h {
       /// </summary>
       /// <param name="filePath"></param>
       public MdnToHtml (string currentDir) {
+         Html.Html.IsIndex = false; // static flag; reset so a second conversion in the same process works
          mCurDir = currentDir;
          GetDirTreeView (currentDir);
          OutDir (currentDir);
          var files = GetFileList (currentDir);
          foreach (var file in files) {
             var outPath = Path.Combine (mDestContentDir!, Path.GetFileNameWithoutExtension (file));
-            MdParse (file).Save (outPath);
+            MdParse (Path.GetFileNameWithoutExtension (file), File.ReadAllLines (file)).Save (outPath);
             Console.WriteLine (file + "..................................... Processed");
          }
          Html.Html.IsIndex = true;
          mHtml!.Save (Path.Combine (mCurDir, "Index"));
+         Html.Html.IsIndex = false;
+         ProcessedFiles = [.. files];
+      }
+
+      // Used by ToPreviewHtml: no folder scan, no files written.
+      MdnToHtml () { mAsideRoot = new Node { DName = "root", Child = [] }; }
+
+      /// <summary>Markdown files converted by the folder constructor.</summary>
+      public IReadOnlyList<string> ProcessedFiles { get; private set; } = [];
+
+      /// <summary>
+      /// Converts markdown text to a single self-contained HTML page (CSS and JS inlined, no sidebar).
+      /// Local images are resolved against <paramref name="docFolder"/> and embedded as data URIs.
+      /// Nothing is written to disk. Used by the editor's live preview.
+      /// </summary>
+      public static string ToPreviewHtml (string markdown, string? docFolder = null, string title = "Preview") {
+         var conv = new MdnToHtml { mImageSrc = loc => ResolvePreviewImage (loc, docFolder) };
+         var lines = (markdown ?? "").ReplaceLineEndings ("\n").Split ('\n');
+         var html = conv.MdParse (title, lines);
+         html.Standalone = true;
+         return html.Build ();
+      }
+
+      static string ResolvePreviewImage (string location, string? docFolder) {
+         if (docFolder is null || Uri.TryCreate (location, UriKind.Absolute, out var uri) && !uri.IsFile) return location;
+         try {
+            var path = Path.GetFullPath (Path.Combine (docFolder, location));
+            var info = new FileInfo (path);
+            if (!info.Exists || info.Length > 5_000_000) return location;
+            string mime = info.Extension.ToLowerInvariant () switch {
+               ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".gif" => "image/gif",
+               ".svg" => "image/svg+xml", ".webp" => "image/webp", ".bmp" => "image/bmp", ".ico" => "image/x-icon",
+               _ => "application/octet-stream"
+            };
+            return $"data:{mime};base64,{Convert.ToBase64String (File.ReadAllBytes (path))}";
+         } catch (Exception) { return location; }
       }
 
       // Returns all markdown file path its enumerate all subfolder and ignore Readme.md file 
@@ -35,25 +72,31 @@ namespace Md2h {
       #endregion
 
       #region Methods -----------------------------------------------
-      Html.Html MdParse (string mdPath) {
-         string title = Path.GetFileNameWithoutExtension (mdPath);
+      Html.Html MdParse (string title, string[] lines) {
          mHtml = new Html.Html () { Aside = new Aside (mAsideRoot), Title = title };
-         mLines = File.ReadAllLines (mdPath);
+         mLines = lines;
          var enumerator = mLines.GetEnumerator ();
-         while (enumerator.MoveNext ()) {
-            Line = enumerator.Current.ToString ()!;
+         // A list or table ends when it reads the first line that isn't part of it; `replay` processes
+         // that line on the next pass instead of reading a new one (it used to be dropped or duplicated).
+         bool replay = false;
+         while (replay || enumerator.MoveNext ()) {
+            if (!replay) Line = enumerator.Current.ToString ()!;
+            replay = false;
             // break
-            if (string.IsNullOrEmpty (Line)) {
+            if (string.IsNullOrEmpty (Line) && !IsBreakLine) {
                mHtml.AddBody (new Break ()); continue;
             }
 
             if (!IsBreakLine && IsUnOrderedListItem (Line)) {
+               bool more = true;
                while (IsUnOrderedListItem (Line)) {
                   sb.AppendLine (mL[1..]);
-                  if (!enumerator.MoveNext ()) break;
+                  if (!enumerator.MoveNext ()) { more = false; break; }
                   Line = enumerator.Current.ToString ()!;
                }
                ProcessUnOrderedListItem (sb.ToString ());
+               replay = more;
+               continue;
             }
 
             if (IsBreakLine) {
@@ -78,7 +121,7 @@ namespace Md2h {
                mTD = [.. table];
                while (enumerator.MoveNext ()) {
                   Line = enumerator.Current.ToString ()!;
-                  if (!Line.SW ('|')) break;
+                  if (!Line.SW ('|')) { replay = true; break; }
                   if (Regex.Match (Line, @"^\|(-+)(\|(-+))*\|$").Success) { mTD.Clear (); mTH = table; continue; }
                   var data = Line.Split ('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
                   mdata.Add ([.. data]);
@@ -103,7 +146,7 @@ namespace Md2h {
       }
 
       private void ProcessImage () {
-         Line = Regex.Replace (Line, mImagePattern, m => Util.Image (m.Groups[1].Value, m.Groups[2].Value));
+         Line = Regex.Replace (Line, mImagePattern, m => Util.Image (m.Groups[1].Value, mImageSrc (m.Groups[2].Value), prefix: ""));
          mHtml.AddBody (new Div (Line));
       }
 
@@ -245,6 +288,7 @@ namespace Md2h {
       string mCurDir; // Current Directory
       Node mAsideRoot;
       string mCodeBlockLanguage = "";
+      Func<string, string> mImageSrc = loc => "../Img/" + loc; // maps a markdown image path to the <img src>
       #endregion
    }
 

@@ -9,6 +9,14 @@ public class Html {
 
    public Aside Aside { get => mAside; set => mAside = value; }
 
+   /// <summary>When true, Build() inlines CSS and JS and omits the sidebar, producing one self-contained page.</summary>
+   public bool Standalone { get; set; }
+
+   // The site layout uses a fixed 120rem body and a wide left padding to leave room for the sidebar;
+   // in a standalone page there is no sidebar, so let the content fill the window.
+   // Style.css nests every rule inside ":root { }", so these need ":root" too to win on specificity.
+   const string PreviewCss = ":root body{width:auto;display:block;} :root main{padding:1.5rem 2rem;}";
+
    #endregion
 
    #region Methods --------------------------------------------------
@@ -22,7 +30,7 @@ public class Html {
                    <meta charset="UTF-8">
                    <meta name="viewport" content="width=device-width, initial-scale=1">
             <div>
-               {OutStyle ()}
+               {(Standalone ? $"<style>{Css.Build ()}\n{PreviewCss}</style>" : OutStyle ())}
             </div>
         """
          );
@@ -30,7 +38,7 @@ public class Html {
       sb.AppendLine ($"<title>{Title}</title>");
       sb.AppendLine ($"</head>");
       sb.AppendLine ("<body>");
-      sb.AppendLine (Aside.Build ());
+      if (!Standalone) sb.AppendLine (Aside.Build ());
       sb.AppendLine ("<main>");
       foreach (var body in Bodies) {
          if (body != null) {
@@ -38,7 +46,7 @@ public class Html {
          }
       }
       sb.AppendLine ("</main>");
-      sb.AppendLine (JavaScriptLink ());
+      sb.AppendLine (Standalone ? $"<script>{JS.Build ()}</script>" : JavaScriptLink ());
       sb.AppendLine ("</body>");
       sb.AppendLine ("</html>");
       return sb.ToString ();
