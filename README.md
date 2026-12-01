@@ -8,8 +8,23 @@ Convert Markdown files to HTML — from the command line, or in a desktop editor
   ```
   md2h .
   ```
-  This searches all child directories for `.md` files (except `README.md`) and converts them to `.html`
-  in `ZOut/`, with an `Index.html` next to your files.
+  This turns every `.md` file in the folder and its sub-folders into a website in `ZOut/`.
+  Open `ZOut/index.html` (or `Index.html` next to your files, which points to it).
+
+### The generated website
+- **Same layout as your folders**: `guide/setup.md` becomes `ZOut/guide/setup.html`, so files with the same
+  name in different folders never clash, and relative links and image paths keep working.
+- **Home page**: `README.md` (or `index.md`) in the top folder, followed by a list of every page.
+  Without one, the home page is just the list.
+- **Links between pages**: `[Setup](guide/setup.md#install)` links to the `.html` page, section included.
+  Images and other files a page links to (PDFs, downloads) are copied next to it.
+- **Navigation**: the full folder tree in a sidebar, "On this page" section links, previous/next links,
+  and search (press `/`) that also works when the site is opened straight from disk.
+- **Light and dark**: follows your system setting; the button in the top bar switches and remembers it.
+  Works on phones too.
+- Pages are ordered by file name, with numbers in natural order (`2-…` before `10-…`).
+  Hidden folders and `bin`, `obj`, `node_modules` are skipped.
+- Rebuilding removes pages whose `.md` file was deleted.
 
 ## Editor (Windows)
 **MD2H Editor** shows Markdown on the left and a live HTML preview on the right.

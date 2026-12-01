@@ -18,10 +18,14 @@ public sealed class HtmlRenderer {
    public static string Render (string markdown, RenderOptions? options = null) =>
       Render (MarkdownDocument.Parse (markdown), options);
 
-   public static string Render (MarkdownDocument document, RenderOptions? options = null) {
+   public static string Render (MarkdownDocument document, RenderOptions? options = null) =>
+      RenderDocument (document, options).Html;
+
+   /// <summary>Renders the document and also returns its headings (with the ids used in the HTML), for a table of contents.</summary>
+   public static RenderResult RenderDocument (MarkdownDocument document, RenderOptions? options = null) {
       var r = new HtmlRenderer (options ?? new RenderOptions ());
       r.Blocks (document.Children, tight: false);
-      return r.mSb.ToString ();
+      return new RenderResult (r.mSb.ToString (), r.mHeadings);
    }
 
    HtmlRenderer (RenderOptions options) => mOptions = options;
@@ -35,7 +39,9 @@ public sealed class HtmlRenderer {
    void Block (Block block, bool tight) {
       switch (block) {
          case HeadingBlock h:
-            var id = UniqueId (Slug (PlainText (h.Inlines)));
+            var text = PlainText (h.Inlines);
+            var id = UniqueId (Slug (text));
+            mHeadings.Add (new HeadingInfo (h.Level, id, text));
             mSb.Append ($"<h{h.Level} id=\"{id}\"{LineAttr (h)}>");
             Inlines (h.Inlines);
             mSb.Append ($"</h{h.Level}>\n");
@@ -214,5 +220,12 @@ public sealed class HtmlRenderer {
    readonly RenderOptions mOptions;
    readonly StringBuilder mSb = new ();
    readonly HashSet<string> mIds = [];
+   readonly List<HeadingInfo> mHeadings = [];
    #endregion
 }
+
+/// <summary>A heading as rendered: its level, the id attribute it was given, and its plain text.</summary>
+public sealed record HeadingInfo (int Level, string Id, string Text);
+
+/// <summary>Rendered HTML plus the document's headings.</summary>
+public sealed record RenderResult (string Html, IReadOnlyList<HeadingInfo> Headings);

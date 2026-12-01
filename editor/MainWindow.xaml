@@ -104,7 +104,7 @@
 
          <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="#2A2A30" />
 
-         <Grid Grid.Column="2" Background="#0F0F11">
+         <Grid Grid.Column="2" Background="#0F1117">
             <wv2:WebView2 x:Name="Preview" />
             <TextBlock x:Name="PreviewError" Visibility="Collapsed" TextWrapping="Wrap" Margin="24"
                        Foreground="#F48771" VerticalAlignment="Center" HorizontalAlignment="Center" />
