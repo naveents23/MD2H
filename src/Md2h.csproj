@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -8,12 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <None Remove="JS.js" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <EmbeddedResource Include="Asset\JS.js" />
-    <EmbeddedResource Include="Asset\Style.css" />
+    <ProjectReference Include="..\core\Md2h.Core.csproj" />
   </ItemGroup>
 
 </Project>

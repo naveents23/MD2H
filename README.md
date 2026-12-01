@@ -1,24 +1,58 @@
 # MD2H
-Convert Markdown files to HTML.
-## Steps
+Convert Markdown files to HTML — from the command line, or in a desktop editor with live preview.
+
+## Command line
 - Download `md2h.exe`.
 - Add the folder containing `md2h.exe` to the PATH.
 - From the command line, run:
   ```
   md2h .
   ```
-  This searches all child directories for `.md` files and converts them to `.html`.
+  This searches all child directories for `.md` files (except `README.md`) and converts them to `.html`
+  in `ZOut/`, with an `Index.html` next to your files.
 
 ## Editor (Windows)
-`editor/` contains **MD2H Editor**, a desktop app with Markdown on the left and a live HTML preview on the right.
-The preview uses the same converter as `md2h`, so it shows exactly what the command line produces.
+**MD2H Editor** shows Markdown on the left and a live HTML preview on the right.
+The preview uses the same engine as `md2h`, so it shows exactly what the command line produces.
 
-- Open, save, or drag a `.md` file onto the window. Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S.
-- **Export HTML…** saves the current file as one self-contained `.html` page (styles, script and local images embedded).
-- **Convert Folder…** converts a whole folder, like running `md2h .` in it.
+- Markdown syntax colouring, line numbers, find (Ctrl+F).
+- The preview scrolls to follow the editor (View → Sync preview scrolling).
+- Format shortcuts: **Ctrl+B** bold, **Ctrl+I** italic, **Ctrl+Shift+D** inline code, **Ctrl+K** link.
+  Press again on a formatted selection to remove the formatting.
+- File → Open Recent remembers the last 10 files. Drag a `.md` file onto the window to open it.
+- **Export as HTML page** (Ctrl+E) saves one self-contained `.html` file (styles, script and local images embedded).
+- **Convert folder to website** does the same as running `md2h .` in that folder.
+- Help → Markdown cheat sheet.
 
 Requires the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (preinstalled on Windows 11).
 
 ```
 dotnet run --project editor
+```
+
+## Supported Markdown
+CommonMark basics plus GitHub extras:
+headings (`#` and underlined), paragraphs and line breaks, **bold**, *italic*, ~~strikethrough~~, `inline code`,
+links (inline, reference-style, `<autolinks>` and bare `https://` / `www.` links), images,
+nested and ordered lists, task lists (`- [ ]`), block quotes, fenced and indented code,
+tables with column alignment, horizontal rules, and raw HTML.
+Code blocks tagged `cs`, `js`, `ts`, `html` or `css` are syntax-highlighted.
+
+As in standard Markdown, lines without a blank line between them form one paragraph;
+end a line with two spaces or `\` to force a line break.
+
+## Project layout
+| Folder    | What it is |
+|-----------|------------|
+| `core/`   | The engine (`Md2h.Core`): Markdown parser, HTML renderer, syntax highlighters, site builder, stylesheet and script. |
+| `src/`    | `md2h` command line. |
+| `editor/` | MD2H Editor (WPF). |
+| `tests/`  | xUnit tests for the parser, renderer and site builder. |
+
+The parser works in two stages: `core/Markdown/BlockParser.cs` splits the text into blocks (lists and quotes
+parse their contents recursively), then `core/Markdown/InlineParser.cs` handles emphasis, links and code inside them.
+`core/Html/HtmlRenderer.cs` turns the resulting tree (`core/Markdown/Syntax.cs`) into HTML.
+
+```
+dotnet test
 ```

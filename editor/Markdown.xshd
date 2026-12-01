@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Markdown colouring for the editor, matched to the preview's dark palette (core/Asset/Style.css). -->
+<SyntaxDefinition name="Markdown" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+   <Color name="Heading" foreground="#E5809E" fontWeight="bold" />
+   <Color name="Strong" foreground="#FFFFFF" fontWeight="bold" />
+   <Color name="Emphasis" foreground="#E6F3FA" fontStyle="italic" />
+   <Color name="Strike" foreground="#8A8A8A" />
+   <Color name="Code" foreground="#CE9178" />
+   <Color name="Fence" foreground="#6A9955" />
+   <Color name="Link" foreground="#6CB6FF" />
+   <Color name="Quote" foreground="#9CB4A8" fontStyle="italic" />
+   <Color name="ListMarker" foreground="#E292D9" fontWeight="bold" />
+   <Color name="Rule" foreground="#858585" />
+   <Color name="Html" foreground="#569CD6" />
+   <Color name="Table" foreground="#C5AAAA" />
+   <Color name="Escape" foreground="#D7BA7D" />
+
+   <RuleSet>
+      <!-- Fenced code: everything up to the closing fence is code. -->
+      <Span color="Code" multiline="true">
+         <Begin color="Fence">^[ ]{0,3}(```|~~~).*$</Begin>
+         <End color="Fence">^[ ]{0,3}(```|~~~)[ \t]*$</End>
+      </Span>
+      <Span color="Html" multiline="true">
+         <Begin>&lt;!--</Begin>
+         <End>--&gt;</End>
+      </Span>
+      <Span color="Code">
+         <Begin>`</Begin>
+         <End>`</End>
+      </Span>
+
+      <Rule color="Heading">^[ ]{0,3}\#{1,6}([ \t].*)?$</Rule>
+      <Rule color="Heading">^[ ]{0,3}=+[ \t]*$</Rule>
+      <!-- AvalonEdit compiles rules with ExplicitCapture, so backreferences must use named groups. -->
+      <Rule color="Rule">^[ ]{0,3}(?&lt;c&gt;[-*_])([ \t]*\k&lt;c&gt;){2,}[ \t]*$</Rule>
+      <Rule color="Quote">^[ ]{0,3}&gt;.*$</Rule>
+      <Rule color="ListMarker">^[ \t]*([-+*]|\d{1,9}[.)])(?=[ \t])([ \t]+\[[ xX]\])?</Rule>
+      <Rule color="Table">^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$</Rule>
+      <Rule color="Table">\|</Rule>
+      <Rule color="Escape">\\[!-/:-@\[-`{-~]</Rule>
+      <Rule color="Strong">(?&lt;m&gt;\*\*|__)(?=\S)(.+?)(?&lt;=\S)\k&lt;m&gt;</Rule>
+      <Rule color="Strike">~~(?=\S)(.+?)(?&lt;=\S)~~</Rule>
+      <Rule color="Emphasis">(?&lt;![\w*])\*(?=[^\s*])(.+?)(?&lt;=[^\s*])\*(?!\*)|(?&lt;!\w)_(?=[^\s_])(.+?)(?&lt;=[^\s_])_(?!\w)</Rule>
+      <Rule color="Link">!?\[[^\]\n]*\](\([^)\n]*\)|\[[^\]\n]*\])?</Rule>
+      <Rule color="Link">&lt;(https?|ftp|mailto):[^&gt;\s]+&gt;|\b(https?://|www\.)[^\s&lt;]+</Rule>
+      <Rule color="Html">&lt;/?[A-Za-z][A-Za-z0-9-]*(\s[^&lt;&gt;]*)?/?&gt;</Rule>
+   </RuleSet>
+</SyntaxDefinition>
