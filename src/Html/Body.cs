@@ -108,6 +108,14 @@ public class H3 (String h3) : IBody {
       return Util.H3 (h3);
    }
 }
+/// <summary>Heading of any level from h1 to h6.</summary>
+public class Heading (int level, string text) : IBody {
+   public string Build () {
+      int lvl = Math.Clamp (level, 1, 6);
+      return $"<h{lvl}>{text}</h{lvl}>";
+   }
+}
+
 public class P (String p) : IBody {
    public string Build () {
       return Util.Paragraph (p);

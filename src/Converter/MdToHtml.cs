@@ -27,10 +27,10 @@ namespace Md2h {
       // Returns all markdown file path its enumerate all subfolder and ignore Readme.md file 
       private IEnumerable<string> GetFileList (string currentDir) {
          var fileList = Directory.EnumerateFileSystemEntries (currentDir, "*.md", SearchOption.AllDirectories);
-         var files = fileList.Where (f => !f.Contains ("Readme.md"));
+         var files = fileList.Where (f => !Path.GetFileName (f).Equals ("Readme.md", StringComparison.OrdinalIgnoreCase)).ToList ();
          // This is text to display in the aside section.
          mAsideText = [.. files.Select (a => Path.GetFileNameWithoutExtension (a))];
-         return fileList;
+         return files;
       }
       #endregion
 
@@ -61,8 +61,8 @@ namespace Md2h {
                IsBreakLine = false;
                continue;
             }
-            if (Line.StartsWith ('#')) {
-               ProcessHeading (); continue;
+            if (Line.StartsWith ('#') && ProcessHeading ()) {
+               continue;
             } else if (IsCodeBlock (Line)) {
                if (Line.Length > 3) mCodeBlockLanguage = Line[3..]; // Capture code block language for syntax highlighter
                while (enumerator.MoveNext ()) {
@@ -128,7 +128,7 @@ namespace Md2h {
          } else if (mCodeBlockLanguage.ContainsIc (css)) {
             string highLightedCss = new CssHighLight ().Highlight (v);
             mHtml.AddBody (new CODE (highLightedCss));
-         } else mHtml.AddBody (new CODE (v));
+         } else mHtml.AddBody (new CODE (Util.Escape (v)));
          sb.Clear ();
          mCodeBlockLanguage = "";
       }
@@ -144,15 +144,15 @@ namespace Md2h {
          mHtml.AddBody (ul);
       }
 
-      private void ProcessHeading () {
-         string? headType = Line.Split ()[0];
-         IBody? obj = headType switch {
-            "###" => new H3 (Line[3..]),
-            "##" => new H2 (Line[2..]),
-            "#" => new H1 (Line[1..]),
-            _ => null
-         };
-         mHtml.AddBody (obj!);
+      // Adds a heading (# to ######) for the current line. Returns false when the line is not a valid heading.
+      private bool ProcessHeading () {
+         int level = 0;
+         while (level < Line.Length && Line[level] == '#') level++;
+         if (level > 6) return false;
+         var text = Line[level..].Trim ();
+         if (text.Length == 0) return false;
+         mHtml.AddBody (new Heading (level, text));
+         return true;
       }
 
       public static IEnumerable<string> GetFileName (IEnumerable<string> fileList) => fileList.Select (file => Path.GetFullPath (file));
@@ -172,7 +172,10 @@ namespace Md2h {
          File.WriteAllText (Path.Combine (resDir.FullName, "JS.js"), JS.Build ());
          mDestContentDir = contentDir.FullName;
 
-         var imgList = Directory.EnumerateFileSystemEntries (currentDir, "*.png", SearchOption.AllDirectories);
+         string[] imgExt = [".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".bmp", ".ico"];
+         var imgList = Directory.EnumerateFiles (currentDir, "*", SearchOption.AllDirectories)
+            .Where (f => imgExt.Contains (Path.GetExtension (f), StringComparer.OrdinalIgnoreCase)
+                         && !f.StartsWith (imgDir.FullName, StringComparison.OrdinalIgnoreCase));
          foreach (var img in imgList) {
             var name = Path.GetFileName (img);
             var destPath = Path.Combine (imgDir.FullName, name);
@@ -192,9 +195,10 @@ namespace Md2h {
             if (outDir.Contains (dir.Name)) continue;
             var node = new Node { DName = dir.Name, IsFolder = true, Child = [] };
             root.Child.Add (node);
-            var dirFiles = dir.GetFiles ();
+            // Only markdown files become pages, so only they get a link in the aside.
+            var dirFiles = dir.GetFiles ("*.md")
+               .Where (f => !f.Name.Equals ("Readme.md", StringComparison.OrdinalIgnoreCase));
             foreach (var file in dirFiles) {
-               if (file is null) continue;
                node.Child!.Add (new Node { DName = Path.GetFileNameWithoutExtension (file.FullName), Child = [] });
             }
          }
@@ -212,18 +216,17 @@ namespace Md2h {
                IsBreakLine = true;
                return;
             }
-            if (Regex.IsMatch (rawTxt, mBoldPattern)) {
-               rawTxt = Regex.Replace (rawTxt, mBoldPattern, m => Util.Bold (m.Groups[1].Value ?? m.Groups[2].Value));
-            }
-            if (Regex.Match (rawTxt, mItalicPattern).Success) {
-               rawTxt = Regex.Replace (rawTxt, mItalicPattern, m => Util.Italic (m.Groups[1].Value ?? m.Groups[2].Value));
-            }
+            // Groups[n].Value is "" (never null) when that alternative did not match, so pick the group that succeeded.
+            rawTxt = Regex.Replace (rawTxt, mBoldPattern, m => Util.Bold (m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value));
+            rawTxt = Regex.Replace (rawTxt, mItalicPattern, m => Util.Italic (m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value));
             mL = rawTxt;
          }
       }
       readonly string mBreak = @"^(_+|-+|\*+)$";
-      readonly string mBoldPattern = @"\*\*(.*?)\*\*|__(.*?)__";
-      readonly string mItalicPattern = @"\*(.*?)\*|_(.*?)_";
+      // Emphasis must hug its text (no space just inside the markers). Underscores must also not be inside a word,
+      // so snake_case names, file paths and URLs are left alone.
+      readonly string mBoldPattern = @"\*\*(?!\s)(.+?)(?<!\s)\*\*|(?<!\w)__(?!\s)(.+?)(?<!\s)__(?!\w)";
+      readonly string mItalicPattern = @"\*(?![\s*])(.+?)(?<![\s*])\*|(?<!\w)_(?![\s_])(.+?)(?<![\s_])_(?!\w)";
       readonly string mLinkPattern = @"\[(.*?)\]\((.*?)\)";
       readonly string mImagePattern = @"!\[(.*?)\]\((.*?)\)";
       #endregion

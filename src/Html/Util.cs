@@ -41,10 +41,7 @@ public static class Util {
    public static string CodeBlock (string code) {
       return @$" <div class=""code-container"">
                     <button class=""copy-btn"" type=""button"" aria-label=""Copy code"">Copy</button>
-                      <pre class=""code-block"">
- {code}
-                </code>
-            </pre>
+                      <pre class=""code-block""><code>{code}</code></pre>
          </div>";
    }
    public static string Image (string altName, string location) {
