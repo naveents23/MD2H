@@ -258,56 +258,60 @@
       </StatusBar>
 
       <!-- Outline | Editor | Preview -->
-      <Grid>
-         <Grid.ColumnDefinitions>
-            <ColumnDefinition x:Name="OutlineColumn" Width="0" />
-            <ColumnDefinition x:Name="OutlineSplitterColumn" Width="0" />
-            <ColumnDefinition x:Name="EditorColumn" Width="*" />
-            <ColumnDefinition x:Name="PreviewSplitterColumn" Width="4" />
-            <ColumnDefinition x:Name="PreviewColumn" Width="*" />
-         </Grid.ColumnDefinitions>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="OutlineColumn" Width="0" />
+                <ColumnDefinition x:Name="OutlineSplitterColumn" Width="0" />
+                <ColumnDefinition x:Name="EditorColumn" Width="*" />
+                <ColumnDefinition x:Name="PreviewSplitterColumn" Width="4" />
+                <ColumnDefinition x:Name="PreviewColumn" Width="*" />
+            </Grid.ColumnDefinitions>
 
-         <DockPanel x:Name="OutlinePanel" Grid.Column="0" Background="{StaticResource ChromeBackground}">
-            <TextBlock DockPanel.Dock="Top" Text="OUTLINE" FontSize="11" FontWeight="SemiBold" Foreground="#8A8A92" Margin="12,10,8,6" />
-            <TextBlock x:Name="OutlineEmpty" DockPanel.Dock="Top" Text="Headings (# Title) show up here." TextWrapping="Wrap"
+            <DockPanel x:Name="OutlinePanel" Grid.Column="0" Background="{StaticResource ChromeBackground}">
+                <TextBlock DockPanel.Dock="Top" Text="OUTLINE" FontSize="11" FontWeight="SemiBold" Foreground="#8A8A92" Margin="12,10,8,6" />
+                <TextBlock x:Name="OutlineEmpty" DockPanel.Dock="Top" Text="Headings (# Title) show up here." TextWrapping="Wrap"
                        FontSize="12" Foreground="#8A8A92" Margin="12,0,8,0" />
-            <ListBox x:Name="OutlineList" BorderThickness="0" Background="Transparent" FontSize="13" Padding="0,0,0,8"
+                <ListBox x:Name="OutlineList" BorderThickness="0" Background="Transparent" FontSize="13" Padding="0,0,0,8"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="OutlineList_SelectionChanged">
-               <ListBox.ItemTemplate>
-                  <DataTemplate>
-                     <TextBlock Text="{Binding Text}" Margin="{Binding Indent}" FontWeight="{Binding Weight}"
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding Text}" Margin="{Binding Indent}" FontWeight="{Binding Weight}"
                                 TextTrimming="CharacterEllipsis" ToolTip="{Binding Text}" />
-                  </DataTemplate>
-               </ListBox.ItemTemplate>
-            </ListBox>
-         </DockPanel>
-         <GridSplitter x:Name="OutlineSplitter" Grid.Column="1" HorizontalAlignment="Stretch" Background="{StaticResource ChromeBorder}" />
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+            <GridSplitter x:Name="OutlineSplitter" Grid.Column="1" HorizontalAlignment="Stretch" Background="{StaticResource ChromeBorder}" />
 
-         <Grid x:Name="EditorPanel" Grid.Column="2">
-            <ae:TextEditor x:Name="Editor"
+            <Grid x:Name="EditorPanel" Grid.Column="2">
+                <ae:TextEditor x:Name="Editor"
                            FontFamily="Cascadia Mono, Consolas" FontSize="15" Padding="14,12,8,0"
                            Background="{StaticResource EditorBackground}" Foreground="{StaticResource EditorForeground}"
                            LineNumbersForeground="{StaticResource EditorGutter}"
                            HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                            TextChanged="Editor_TextChanged" />
-            <!-- Shown while the document is empty. -->
-            <StackPanel x:Name="EmptyHint" IsHitTestVisible="False" Margin="64,56,24,0" VerticalAlignment="Top">
-               <TextBlock Text="Start typing…" FontSize="20" Foreground="#6A6F78" />
-               <TextBlock FontSize="13" Foreground="#5A5F66" Margin="0,10,0,0" LineHeight="22" TextWrapping="Wrap">
+                <!-- Shown while the document is empty. -->
+                <StackPanel x:Name="EmptyHint" IsHitTestVisible="False" Margin="64,56,24,0" VerticalAlignment="Top">
+                    <TextBlock Text="Start typing…" FontSize="20" Foreground="#6A6F78" />
+                    <TextBlock FontSize="13" Foreground="#5A5F66" Margin="0,10,0,0" LineHeight="22" TextWrapping="Wrap">
                   Ctrl+T opens today's note · File → New from template for meetings, reports and to-do lists<LineBreak />
                   Lists continue when you press Enter · Tab and Shift+Tab nest them<LineBreak />
                   Paste a screenshot or drop an image to add it to the note
-               </TextBlock>
-            </StackPanel>
-         </Grid>
+                    </TextBlock>
+                </StackPanel>
+            </Grid>
 
-         <GridSplitter x:Name="PreviewSplitter" Grid.Column="3" HorizontalAlignment="Stretch" Background="#2A2A30" />
+            <Grid Grid.Column="2" Background="#0F0F11">
 
-         <Grid x:Name="PreviewPanel" Grid.Column="4" Background="#0F0F11">
-            <wv2:WebView2 x:Name="Preview" />
-            <TextBlock x:Name="PreviewError" Visibility="Collapsed" TextWrapping="Wrap" Margin="24"
+                <GridSplitter x:Name="PreviewSplitter" Grid.Column="3" HorizontalAlignment="Stretch" Background="#2A2A30" />
+
+                <Grid x:Name="PreviewPanel" Grid.Column="4" Background="#0F0F11">
+
+                    <wv2:WebView2 x:Name="Preview" />
+                    <TextBlock x:Name="PreviewError" Visibility="Collapsed" TextWrapping="Wrap" Margin="24"
                        Foreground="#F48771" VerticalAlignment="Center" HorizontalAlignment="Center" />
-         </Grid>
-      </Grid>
-   </DockPanel>
+                </Grid>
+            </Grid>
+        </Grid>
+    </DockPanel>
 </Window>

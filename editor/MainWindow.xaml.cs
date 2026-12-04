@@ -88,7 +88,7 @@ public partial class MainWindow : Window {
          // Keep WebView2's cache out of the program folder.
          var dataDir = Path.Combine (Environment.GetFolderPath (Environment.SpecialFolder.LocalApplicationData), "Md2h", "WebView2");
          var env = await CoreWebView2Environment.CreateAsync (null, dataDir);
-         Preview.DefaultBackgroundColor = System.Drawing.Color.FromArgb (0x0F, 0x0F, 0x11);
+         Preview.DefaultBackgroundColor = System.Drawing.Color.FromArgb (0x0F, 0x11, 0x17); // site dark theme --bg
          await Preview.EnsureCoreWebView2Async (env);
          var core = Preview.CoreWebView2;
          core.Settings.AreDevToolsEnabled = false;
@@ -114,7 +114,8 @@ public partial class MainWindow : Window {
       if (!mPreviewReady) return;
       string html;
       try {
-         html = MdnToHtml.ToPreviewHtml (Editor.Text, DocFolder, DocTitle, sourceLines: true);
+         // Forced dark to sit beside the dark writing area; Export follows the reader's system theme instead.
+         html = MdnToHtml.ToPreviewHtml (Editor.Text, DocFolder, DocTitle, sourceLines: true, theme: "dark");
       } catch (Exception ex) {
          SetStatus ("Preview error: " + ex.Message);
          return;
@@ -249,10 +250,9 @@ public partial class MainWindow : Window {
       try {
          var conv = await Task.Run (() => new MdnToHtml (folder));
          SetStatus ($"Converted {conv.ProcessedFiles.Count} file(s) into {Path.Combine (folder, "ZOut")}");
-         var index = Path.Combine (folder, "Index.html");
-         if (File.Exists (index) && MessageBox.Show (this, $"Converted {conv.ProcessedFiles.Count} file(s).\n\nOpen Index.html in your browser?",
+         if (conv.HomePage is { } home && File.Exists (home) && MessageBox.Show (this, $"Converted {conv.ProcessedFiles.Count} file(s).\n\nOpen the website in your browser?",
                 "Convert folder", MessageBoxButton.YesNo, MessageBoxImage.Information) == MessageBoxResult.Yes)
-            Process.Start (new ProcessStartInfo (index) { UseShellExecute = true });
+            Process.Start (new ProcessStartInfo (home) { UseShellExecute = true });
       } catch (Exception ex) {
          SetStatus ("Conversion failed");
          MessageBox.Show (this, ex.Message, "Convert folder failed", MessageBoxButton.OK, MessageBoxImage.Error);
