@@ -293,6 +293,7 @@ public partial class MainWindow {
       mFilePath = null;
       var (text, caret) = NoteTemplates.Fill (template.Text, DateTime.Now);
       SetText (text);
+      ShowEditor ();
       Editor.CaretOffset = caret;
       Editor.TextArea.Caret.BringCaretToView ();
       SetStatus ($"New {template.Name.Replace ("_", "").ToLowerInvariant ()}");
@@ -316,6 +317,7 @@ public partial class MainWindow {
          return;
       }
       LoadFile (path);
+      ShowEditor ();
       Editor.CaretOffset = caret >= 0 ? caret : Editor.Document.TextLength;
       Editor.TextArea.Caret.BringCaretToView ();
       Editor.Focus ();
@@ -360,6 +362,9 @@ public partial class MainWindow {
    void OutlineList_SelectionChanged (object sender, SelectionChangedEventArgs e) {
       if (mUpdatingOutline || OutlineList.SelectedItem is not OutlineItem item) return;
       int line = Math.Min (item.Line + 1, Editor.Document.LineCount);
+      // In Read layout the editor is hidden, so scroll the preview to the heading directly.
+      if (Layout == "Preview" && mPreviewReady)
+         _ = Preview.CoreWebView2.ExecuteScriptAsync ($"window.md2hScrollToLine && md2hScrollToLine({item.Line})");
       Editor.TextArea.Caret.Location = new TextLocation (line, 1);
       Editor.ScrollTo (line, 1);
       // Put the heading at the top of the editor rather than the middle.
@@ -367,7 +372,7 @@ public partial class MainWindow {
       mUpdatingOutline = true;
       OutlineList.SelectedIndex = -1; // so clicking the same heading again works
       mUpdatingOutline = false;
-      if (mSettings.Layout != "Preview") Editor.Focus ();
+      if (Layout != "Preview") Editor.Focus ();
    }
 
    void Outline_Executed (object sender, ExecutedRoutedEventArgs e) {
@@ -381,13 +386,14 @@ public partial class MainWindow {
    #region Layout and zoom ------------------------------------------
    void Layout_Executed (object sender, ExecutedRoutedEventArgs e) {
       mSettings.Layout = e.Parameter as string ?? "Split";
+      mTempLayout = null;
       mSettings.Save ();
       ApplyLayout ();
-      if (mSettings.Layout != "Preview") Editor.Focus ();
+      if (Layout != "Preview") Editor.Focus ();
    }
 
    void ApplyLayout () {
-      string layout = mSettings.Layout is "Editor" or "Preview" ? mSettings.Layout : "Split";
+      string layout = Layout;
       bool editor = layout != "Preview", preview = layout != "Editor";
       EditorColumn.Width = editor ? new GridLength (1, GridUnitType.Star) : new GridLength (0);
       EditorColumn.MinWidth = editor ? 220 : 0;
@@ -408,7 +414,34 @@ public partial class MainWindow {
       LayoutSplitItem.IsChecked = layout == "Split";
       LayoutPreviewItem.IsChecked = layout == "Preview";
       OutlineItem.IsChecked = outline;
+      // Highlight the active layout and the outline button while it shows.
+      WriteButton.Tag = layout == "Editor" ? "On" : null;
+      SplitButton.Tag = layout == "Split" ? "On" : null;
+      ReadButton.Tag = layout == "Preview" ? "On" : null;
+      OutlineButton.Tag = outline ? "On" : null;
       Toolbar.Visibility = mSettings.ShowToolbar ? Visibility.Visible : Visibility.Collapsed;
+      CommandManager.InvalidateRequerySuggested (); // formatting buttons follow the editor's visibility
+   }
+
+   // Formatting and insert commands only make sense while the editor is showing.
+   void EditorVisible_CanExecute (object sender, CanExecuteRoutedEventArgs e) => e.CanExecute = Layout != "Preview";
+
+   // An empty note can't be read, so it opens where you can type even if the last layout was Read.
+   void LeaveReadLayoutIfEmpty () {
+      if (IsBlankDocument ()) ShowEditor ();
+   }
+
+   // Empty or only blank lines; long documents are never blank, so this stays cheap while typing.
+   bool IsBlankDocument () {
+      var doc = Editor.Document;
+      return doc.TextLength < 256 && string.IsNullOrWhiteSpace (doc.Text);
+   }
+
+   // Switches Read layout to Split, for when you are about to type (today's note, a template).
+   void ShowEditor () {
+      if (Layout != "Preview") return;
+      mTempLayout = "Split"; // for this window only: your saved choice of Read stays
+      ApplyLayout ();
    }
 
    void Zoom_Executed (object sender, ExecutedRoutedEventArgs e) =>
@@ -466,5 +499,9 @@ public partial class MainWindow {
    #region Private fields -------------------------------------------
    DispatcherTimer mAutoSaveTimer = null!;
    bool mUpdatingOutline;
+   string? mTempLayout;     // overrides the saved layout until you pick one (see ShowEditor)
+
+   // The layout showing now: "Editor", "Split" or "Preview".
+   string Layout => (mTempLayout ?? mSettings.Layout) switch { "Editor" => "Editor", "Preview" => "Preview", _ => "Split" };
    #endregion
 }

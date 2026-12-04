@@ -409,7 +409,7 @@ public partial class MainWindow : Window {
    #region Window events --------------------------------------------
    void Editor_TextChanged (object? sender, EventArgs e) {
       UpdateTitle ();
-      EmptyHint.Visibility = Editor.Document.TextLength == 0 ? Visibility.Visible : Visibility.Collapsed;
+      EmptyHint.Visibility = IsBlankDocument () ? Visibility.Visible : Visibility.Collapsed;
       if (mLoading) return;
       mRenderTimer.Stop ();
       mRenderTimer.Start ();
@@ -459,6 +459,7 @@ public partial class MainWindow : Window {
       Editor.CaretOffset = 0;
       Editor.ScrollToHome ();
       mLoading = false;
+      LeaveReadLayoutIfEmpty ();
       UpdateTitle ();
       UpdateCursor ();
       mRenderTimer.Stop ();

@@ -17,21 +17,21 @@
       <CommandBinding Command="local:MainWindow.ExportHtmlCommand" Executed="ExportHtml_Executed" />
       <CommandBinding Command="local:MainWindow.ConvertFolderCommand" Executed="ConvertFolder_Executed" />
       <CommandBinding Command="local:MainWindow.TodayNoteCommand" Executed="TodayNote_Executed" />
-      <CommandBinding Command="local:MainWindow.BoldCommand" Executed="Format_Executed" />
-      <CommandBinding Command="local:MainWindow.ItalicCommand" Executed="Format_Executed" />
-      <CommandBinding Command="local:MainWindow.StrikeCommand" Executed="Format_Executed" />
-      <CommandBinding Command="local:MainWindow.CodeCommand" Executed="Format_Executed" />
-      <CommandBinding Command="local:MainWindow.LinkCommand" Executed="Format_Executed" />
-      <CommandBinding Command="local:MainWindow.HeadingCommand" Executed="Heading_Executed" />
-      <CommandBinding Command="local:MainWindow.BulletListCommand" Executed="LinePrefix_Executed" />
-      <CommandBinding Command="local:MainWindow.NumberedListCommand" Executed="LinePrefix_Executed" />
-      <CommandBinding Command="local:MainWindow.TaskListCommand" Executed="LinePrefix_Executed" />
-      <CommandBinding Command="local:MainWindow.QuoteCommand" Executed="LinePrefix_Executed" />
-      <CommandBinding Command="local:MainWindow.CodeBlockCommand" Executed="Insert_Executed" />
-      <CommandBinding Command="local:MainWindow.TableCommand" Executed="Insert_Executed" />
-      <CommandBinding Command="local:MainWindow.RuleCommand" Executed="Insert_Executed" />
-      <CommandBinding Command="local:MainWindow.DateCommand" Executed="Insert_Executed" />
-      <CommandBinding Command="local:MainWindow.ImageCommand" Executed="InsertImage_Executed" />
+      <CommandBinding Command="local:MainWindow.BoldCommand" Executed="Format_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.ItalicCommand" Executed="Format_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.StrikeCommand" Executed="Format_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.CodeCommand" Executed="Format_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.LinkCommand" Executed="Format_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.HeadingCommand" Executed="Heading_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.BulletListCommand" Executed="LinePrefix_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.NumberedListCommand" Executed="LinePrefix_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.TaskListCommand" Executed="LinePrefix_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.QuoteCommand" Executed="LinePrefix_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.CodeBlockCommand" Executed="Insert_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.TableCommand" Executed="Insert_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.RuleCommand" Executed="Insert_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.DateCommand" Executed="Insert_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.ImageCommand" Executed="InsertImage_Executed" CanExecute="EditorVisible_CanExecute" />
       <CommandBinding Command="local:MainWindow.LayoutCommand" Executed="Layout_Executed" />
       <CommandBinding Command="local:MainWindow.OutlineCommand" Executed="Outline_Executed" />
       <CommandBinding Command="local:MainWindow.ZoomCommand" Executed="Zoom_Executed" />
@@ -69,6 +69,14 @@
                      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                   </Border>
                   <ControlTemplate.Triggers>
+                     <!-- Tag="On" marks the active layout / a panel that is showing. -->
+                     <Trigger Property="Tag" Value="On">
+                        <Setter TargetName="Bd" Property="Background" Value="#DCE8F6" />
+                        <Setter Property="Foreground" Value="{StaticResource Accent}" />
+                     </Trigger>
+                     <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Opacity" Value="0.35" />
+                     </Trigger>
                      <Trigger Property="IsMouseOver" Value="True">
                         <Setter TargetName="Bd" Property="Background" Value="#E3E3E8" />
                      </Trigger>
@@ -221,10 +229,10 @@
                <TextBlock Style="{StaticResource Icon}" Text="&#xE823;" />
             </Button>
             <Border Style="{StaticResource ToolSeparator}" />
-            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.OutlineCommand" ToolTip="Outline (Ctrl+Shift+O)" Content="Outline" />
-            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.LayoutCommand" CommandParameter="Editor" ToolTip="Editor only (Ctrl+Shift+1)" Content="Write" />
-            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.LayoutCommand" CommandParameter="Split" ToolTip="Editor and preview (Ctrl+Shift+2)" Content="Split" />
-            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.LayoutCommand" CommandParameter="Preview" ToolTip="Preview only (Ctrl+Shift+3)" Content="Read" />
+            <Button x:Name="OutlineButton" Style="{StaticResource ToolButton}" Command="local:MainWindow.OutlineCommand" ToolTip="Outline (Ctrl+Shift+O)" Content="Outline" />
+            <Button x:Name="WriteButton" Style="{StaticResource ToolButton}" Command="local:MainWindow.LayoutCommand" CommandParameter="Editor" ToolTip="Editor only (Ctrl+Shift+1)" Content="Write" />
+            <Button x:Name="SplitButton" Style="{StaticResource ToolButton}" Command="local:MainWindow.LayoutCommand" CommandParameter="Split" ToolTip="Editor and preview (Ctrl+Shift+2)" Content="Split" />
+            <Button x:Name="ReadButton" Style="{StaticResource ToolButton}" Command="local:MainWindow.LayoutCommand" CommandParameter="Preview" ToolTip="Preview only (Ctrl+Shift+3)" Content="Read" />
          </WrapPanel>
       </Border>
 
