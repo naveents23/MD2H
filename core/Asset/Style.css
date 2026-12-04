@@ -206,8 +206,8 @@
 
         main p {
             color: var(--text);
-            font-size: 2rem;
-            /* 16px */
+            font-size: 1.2rem;
+            /* same as list items, links and tables */
             line-height: 1.6;
             margin: 0 0 1rem 0;
             font-weight: 400;
@@ -332,4 +332,37 @@
     line-height: 1.5;
     border-radius: 6px;
     box-shadow: 0 1px 0 rgba(0,0,0,0.4) inset; /* subtle depth */
+}
+/* Inline code, quotes and tables in the page content. ":root" outranks the nested "* { margin: 0; padding: 0 }" reset above. */
+:root main :not(pre) > code {
+    font-family: "Cascadia Mono", Consolas, Menlo, monospace;
+    font-size: 0.9em;
+    color: #e8a87c;
+    background: #1e1e24;
+    padding: 0.1em 0.35em;
+    border-radius: 4px;
+}
+
+:root main blockquote {
+    border-left: 4px solid #3a3f4b;
+    background: rgba(255, 255, 255, 0.03);
+    color: #b9c6cf;
+    margin: 0.5rem 0 1rem 0;
+    padding: 0.5rem 1rem;
+    border-radius: 0 6px 6px 0;
+}
+
+    :root main blockquote p {
+        color: inherit;
+        margin-bottom: 0.25rem;
+    }
+
+:root main th,
+:root main td {
+    padding: 0.35rem 0.9rem;
+}
+
+:root main th {
+    background: rgba(255, 255, 255, 0.05);
+    font-weight: 600;
 }
