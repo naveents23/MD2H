@@ -17,8 +17,18 @@ The preview uses the same engine as `md2h`, so it shows exactly what the command
 
 - Markdown syntax colouring, line numbers, find (Ctrl+F).
 - The preview scrolls to follow the editor (View → Sync preview scrolling).
-- Format shortcuts: **Ctrl+B** bold, **Ctrl+I** italic, **Ctrl+Shift+D** inline code, **Ctrl+K** link.
-  Press again on a formatted selection to remove the formatting.
+- A formatting toolbar: headings, bold, italic, strikethrough, code, links, lists, quotes, images, tables, code blocks, date.
+- Format shortcuts: **Ctrl+B** bold, **Ctrl+I** italic, **Ctrl+Shift+X** strikethrough, **Ctrl+Shift+D** inline code,
+  **Ctrl+K** link, **Ctrl+1/2/3** headings, **Ctrl+Shift+8/7/9** bullets/numbers/tasks.
+  Press again on a formatted selection to remove the formatting. Help → Keyboard shortcuts lists them all.
+- Lists continue when you press Enter (Enter on an empty item ends the list); **Tab** / **Shift+Tab** nest and un-nest items.
+- **Today's note** (Ctrl+T) opens or creates `yyyy-MM-dd.md` in your notes folder (Documents\MD2H Notes by default).
+  File → New from template has daily notes, meeting notes, a document/report and a to-do list.
+- Paste a screenshot, or drop or insert an image file: it is saved in an `images` folder next to the note and linked.
+  Pasting a web address over selected text makes it a link.
+- Auto-save (File menu, on by default) saves a named file shortly after you stop typing and when you switch away.
+- View: editor only / editor and preview / preview only (Ctrl+Shift+1/2/3), a heading outline (Ctrl+Shift+O)
+  to jump around long documents, and zoom (Ctrl + / − / 0 or Ctrl+mouse wheel).
 - File → Open Recent remembers the last 10 files. Drag a `.md` file onto the window to open it.
 - **Export as HTML page** (Ctrl+E) saves one self-contained `.html` file (styles, script and local images embedded).
 - **Convert folder to website** does the same as running `md2h .` in that folder.

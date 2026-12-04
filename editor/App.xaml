@@ -5,7 +5,7 @@
    <Application.Resources>
       <!-- Shared colours: a dark writing area that matches the preview, inside light window chrome. -->
       <SolidColorBrush x:Key="EditorBackground" Color="#16161A" />
-      <SolidColorBrush x:Key="EditorForeground" Color="#D4D4D4" />
+      <SolidColorBrush x:Key="EditorForeground" Color="#DCE3EA" />
       <SolidColorBrush x:Key="EditorGutter" Color="#5A5F66" />
       <SolidColorBrush x:Key="ChromeBackground" Color="#F5F5F7" />
       <SolidColorBrush x:Key="ChromeBorder" Color="#DADADF" />

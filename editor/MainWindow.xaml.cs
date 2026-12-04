@@ -37,6 +37,7 @@ public partial class MainWindow : Window {
    public MainWindow () {
       InitializeComponent ();
       SetupEditor ();
+      SetupNoteFeatures ();
       ApplySettings ();
       RebuildRecentMenu ();
       mRenderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds (200) };
@@ -98,6 +99,7 @@ public partial class MainWindow : Window {
          core.NavigationCompleted += Preview_NavigationCompleted;
          core.NewWindowRequested += (_, e) => { e.Handled = true; OpenExternal (e.Uri); };
          mPreviewReady = true;
+         ApplyZoom ();
       } catch (WebView2RuntimeNotFoundException) {
          ShowPreviewError ("The preview needs the Microsoft Edge WebView2 Runtime.\nInstall it from https://developer.microsoft.com/microsoft-edge/webview2/ and restart the editor.");
       } catch (Exception ex) {
@@ -108,6 +110,7 @@ public partial class MainWindow : Window {
    // keepPosition: true while typing (the preview stays where it was); false when a different document is loaded.
    async void RenderPreview (bool keepPosition) {
       UpdateWordCount ();
+      UpdateOutline ();
       if (!mPreviewReady) return;
       string html;
       try {
@@ -303,7 +306,7 @@ public partial class MainWindow : Window {
    }
 
    bool SaveAs () {
-      var dlg = new SaveFileDialog { Filter = MarkdownFilter, FileName = DocTitle + ".md", InitialDirectory = DocFolder ?? "" };
+      var dlg = new SaveFileDialog { Filter = MarkdownFilter, FileName = SuggestedFileName () + ".md", InitialDirectory = DocFolder ?? "" };
       if (dlg.ShowDialog (this) != true) return false;
       mFilePath = dlg.FileName;
       return Save ();
@@ -355,7 +358,8 @@ public partial class MainWindow : Window {
    void Format_Executed (object sender, ExecutedRoutedEventArgs e) {
       if (e.Command == LinkCommand) { InsertLink (); return; }
       var (marker, placeholder) = e.Command == BoldCommand ? ("**", "bold text")
-         : e.Command == ItalicCommand ? ("*", "italic text") : ("`", "code");
+         : e.Command == ItalicCommand ? ("*", "italic text")
+         : e.Command == StrikeCommand ? ("~~", "struck text") : ("`", "code");
       int start = Editor.SelectionStart, length = Editor.SelectionLength;
       var selected = Editor.SelectedText;
       // Toggle off when the selection is already wrapped in these markers.
@@ -384,12 +388,18 @@ public partial class MainWindow : Window {
       SyncScrollItem.IsChecked = mSettings.SyncScroll;
       WordWrapItem.IsChecked = Editor.WordWrap = mSettings.WordWrap;
       LineNumbersItem.IsChecked = Editor.ShowLineNumbers = mSettings.LineNumbers;
+      AutoSaveItem.IsChecked = mSettings.AutoSave;
+      ToolbarItem.IsChecked = mSettings.ShowToolbar;
+      ApplyLayout ();
+      ApplyZoom ();
    }
 
    void ViewOption_Click (object sender, RoutedEventArgs e) {
       mSettings.SyncScroll = SyncScrollItem.IsChecked;
       mSettings.WordWrap = WordWrapItem.IsChecked;
       mSettings.LineNumbers = LineNumbersItem.IsChecked;
+      mSettings.AutoSave = AutoSaveItem.IsChecked;
+      mSettings.ShowToolbar = ToolbarItem.IsChecked;
       mSettings.Save ();
       ApplySettings ();
       SyncPreviewScroll ();
@@ -399,25 +409,39 @@ public partial class MainWindow : Window {
    #region Window events --------------------------------------------
    void Editor_TextChanged (object? sender, EventArgs e) {
       UpdateTitle ();
+      EmptyHint.Visibility = Editor.Document.TextLength == 0 ? Visibility.Visible : Visibility.Collapsed;
       if (mLoading) return;
       mRenderTimer.Stop ();
       mRenderTimer.Start ();
+      mAutoSaveTimer.Stop ();
+      mAutoSaveTimer.Start ();
    }
 
    // Handled in the Preview* (tunnelling) events so a dropped .md file opens instead of being pasted as text.
    void Window_PreviewDragOver (object sender, DragEventArgs e) {
-      if (DroppedMarkdown (e) is null) return;
+      if (DroppedMarkdown (e) is null && DroppedImages (e).Count == 0) return;
       e.Effects = DragDropEffects.Copy;
       e.Handled = true;
    }
 
    void Window_PreviewDrop (object sender, DragEventArgs e) {
+      if (DroppedImages (e) is { Count: > 0 } images) {
+         e.Handled = true;
+         // Put the picture where it was dropped.
+         if (Editor.GetPositionFromPoint (e.GetPosition (Editor)) is { } pos) Editor.CaretOffset = Editor.Document.GetOffset (pos.Location);
+         try { InsertImageFiles (images); } catch (Exception ex) { SetStatus ("Could not add picture: " + ex.Message); }
+         return;
+      }
       if (DroppedMarkdown (e) is not { } file) return;
       e.Handled = true;
       if (ConfirmDiscard ()) LoadFile (file);
    }
 
+   static List<string> DroppedImages (DragEventArgs e) =>
+      e.Data.GetData (DataFormats.FileDrop) is string[] files ? [.. files.Where (IsImageFile)] : [];
+
    void Window_Closing (object? sender, System.ComponentModel.CancelEventArgs e) {
+      AutoSave ();
       if (!ConfirmDiscard ()) e.Cancel = true;
    }
 
