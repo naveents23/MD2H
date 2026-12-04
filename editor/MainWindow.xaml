@@ -6,7 +6,8 @@
         xmlns:local="clr-namespace:Md2h.Editor"
         Title="MD2H Editor" Height="820" Width="1320" MinWidth="640" MinHeight="420"
         WindowStartupLocation="CenterScreen" AllowDrop="True" FontFamily="Segoe UI"
-        PreviewDragOver="Window_PreviewDragOver" PreviewDrop="Window_PreviewDrop" Closing="Window_Closing">
+        PreviewDragOver="Window_PreviewDragOver" PreviewDrop="Window_PreviewDrop" Closing="Window_Closing"
+        Deactivated="Window_Deactivated">
 
    <Window.CommandBindings>
       <CommandBinding Command="New" Executed="New_Executed" />
@@ -15,14 +16,88 @@
       <CommandBinding Command="SaveAs" Executed="SaveAs_Executed" />
       <CommandBinding Command="local:MainWindow.ExportHtmlCommand" Executed="ExportHtml_Executed" />
       <CommandBinding Command="local:MainWindow.ConvertFolderCommand" Executed="ConvertFolder_Executed" />
-      <CommandBinding Command="local:MainWindow.BoldCommand" Executed="Format_Executed" />
-      <CommandBinding Command="local:MainWindow.ItalicCommand" Executed="Format_Executed" />
-      <CommandBinding Command="local:MainWindow.CodeCommand" Executed="Format_Executed" />
-      <CommandBinding Command="local:MainWindow.LinkCommand" Executed="Format_Executed" />
+      <CommandBinding Command="local:MainWindow.TodayNoteCommand" Executed="TodayNote_Executed" />
+      <CommandBinding Command="local:MainWindow.BoldCommand" Executed="Format_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.ItalicCommand" Executed="Format_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.StrikeCommand" Executed="Format_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.CodeCommand" Executed="Format_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.LinkCommand" Executed="Format_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.HeadingCommand" Executed="Heading_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.BulletListCommand" Executed="LinePrefix_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.NumberedListCommand" Executed="LinePrefix_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.TaskListCommand" Executed="LinePrefix_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.QuoteCommand" Executed="LinePrefix_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.CodeBlockCommand" Executed="Insert_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.TableCommand" Executed="Insert_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.RuleCommand" Executed="Insert_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.DateCommand" Executed="Insert_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.ImageCommand" Executed="InsertImage_Executed" CanExecute="EditorVisible_CanExecute" />
+      <CommandBinding Command="local:MainWindow.LayoutCommand" Executed="Layout_Executed" />
+      <CommandBinding Command="local:MainWindow.OutlineCommand" Executed="Outline_Executed" />
+      <CommandBinding Command="local:MainWindow.ZoomCommand" Executed="Zoom_Executed" />
    </Window.CommandBindings>
    <Window.InputBindings>
       <KeyBinding Command="SaveAs" Key="S" Modifiers="Ctrl+Shift" />
+      <KeyBinding Command="local:MainWindow.HeadingCommand" CommandParameter="1" Key="D1" Modifiers="Ctrl" />
+      <KeyBinding Command="local:MainWindow.HeadingCommand" CommandParameter="2" Key="D2" Modifiers="Ctrl" />
+      <KeyBinding Command="local:MainWindow.HeadingCommand" CommandParameter="3" Key="D3" Modifiers="Ctrl" />
+      <KeyBinding Command="local:MainWindow.LayoutCommand" CommandParameter="Editor" Key="D1" Modifiers="Ctrl+Shift" />
+      <KeyBinding Command="local:MainWindow.LayoutCommand" CommandParameter="Split" Key="D2" Modifiers="Ctrl+Shift" />
+      <KeyBinding Command="local:MainWindow.LayoutCommand" CommandParameter="Preview" Key="D3" Modifiers="Ctrl+Shift" />
+      <KeyBinding Command="local:MainWindow.ZoomCommand" CommandParameter="1" Key="OemPlus" Modifiers="Ctrl" />
+      <KeyBinding Command="local:MainWindow.ZoomCommand" CommandParameter="1" Key="Add" Modifiers="Ctrl" />
+      <KeyBinding Command="local:MainWindow.ZoomCommand" CommandParameter="-1" Key="OemMinus" Modifiers="Ctrl" />
+      <KeyBinding Command="local:MainWindow.ZoomCommand" CommandParameter="-1" Key="Subtract" Modifiers="Ctrl" />
+      <KeyBinding Command="local:MainWindow.ZoomCommand" CommandParameter="0" Key="D0" Modifiers="Ctrl" />
    </Window.InputBindings>
+
+   <Window.Resources>
+      <!-- Flat toolbar buttons. Not focusable, so the caret stays in the editor after a click. -->
+      <Style x:Key="ToolButton" TargetType="Button">
+         <Setter Property="Focusable" Value="False" />
+         <Setter Property="MinWidth" Value="30" />
+         <Setter Property="Height" Value="28" />
+         <Setter Property="Margin" Value="1,0" />
+         <Setter Property="Padding" Value="6,0" />
+         <Setter Property="FontSize" Value="13" />
+         <Setter Property="Foreground" Value="{StaticResource ChromeText}" />
+         <Setter Property="ToolTipService.InitialShowDelay" Value="300" />
+         <Setter Property="Template">
+            <Setter.Value>
+               <ControlTemplate TargetType="Button">
+                  <Border x:Name="Bd" Background="Transparent" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </Border>
+                  <ControlTemplate.Triggers>
+                     <!-- Tag="On" marks the active layout / a panel that is showing. -->
+                     <Trigger Property="Tag" Value="On">
+                        <Setter TargetName="Bd" Property="Background" Value="#DCE8F6" />
+                        <Setter Property="Foreground" Value="{StaticResource Accent}" />
+                     </Trigger>
+                     <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Opacity" Value="0.35" />
+                     </Trigger>
+                     <Trigger Property="IsMouseOver" Value="True">
+                        <Setter TargetName="Bd" Property="Background" Value="#E3E3E8" />
+                     </Trigger>
+                     <Trigger Property="IsPressed" Value="True">
+                        <Setter TargetName="Bd" Property="Background" Value="#D2D2D9" />
+                     </Trigger>
+                  </ControlTemplate.Triggers>
+               </ControlTemplate>
+            </Setter.Value>
+         </Setter>
+      </Style>
+      <Style x:Key="Icon" TargetType="TextBlock">
+         <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+         <Setter Property="FontSize" Value="14" />
+      </Style>
+      <Style x:Key="ToolSeparator" TargetType="Border">
+         <Setter Property="Width" Value="1" />
+         <Setter Property="Margin" Value="6,6" />
+         <Setter Property="Background" Value="{StaticResource ChromeBorder}" />
+      </Style>
+   </Window.Resources>
 
    <DockPanel>
       <!-- Menu -->
@@ -30,14 +105,21 @@
          <Menu Background="Transparent" Padding="4,3" FontSize="13">
             <MenuItem Header="_File">
                <MenuItem Command="New" />
+               <MenuItem x:Name="TemplateMenu" Header="New from _template" />
+               <MenuItem Command="local:MainWindow.TodayNoteCommand" />
                <MenuItem Command="Open" Header="_Open…" />
                <MenuItem x:Name="RecentMenu" Header="Open _Recent" />
                <Separator />
                <MenuItem Command="Save" />
                <MenuItem Command="SaveAs" Header="Save _As…" InputGestureText="Ctrl+Shift+S" />
+               <MenuItem x:Name="AutoSaveItem" Header="Auto-sa_ve" IsCheckable="True" Click="ViewOption_Click"
+                         ToolTip="Save a file that already has a name a moment after you stop typing" />
                <Separator />
                <MenuItem Command="local:MainWindow.ExportHtmlCommand" Header="_Export as HTML page…" />
                <MenuItem Command="local:MainWindow.ConvertFolderCommand" Header="_Convert folder to website…" />
+               <Separator />
+               <MenuItem Header="Choose _notes folder…" Click="ChooseNotesFolder_Click" />
+               <MenuItem Header="Show notes fol_der in Explorer" Click="OpenNotesFolder_Click" />
                <Separator />
                <MenuItem Header="E_xit" Click="Exit_Click" InputGestureText="Alt+F4" />
             </MenuItem>
@@ -55,18 +137,103 @@
             <MenuItem Header="F_ormat">
                <MenuItem Command="local:MainWindow.BoldCommand" />
                <MenuItem Command="local:MainWindow.ItalicCommand" />
+               <MenuItem Command="local:MainWindow.StrikeCommand" />
                <MenuItem Command="local:MainWindow.CodeCommand" />
                <MenuItem Command="local:MainWindow.LinkCommand" />
+               <Separator />
+               <MenuItem Header="Heading _1" Command="local:MainWindow.HeadingCommand" CommandParameter="1" InputGestureText="Ctrl+1" />
+               <MenuItem Header="Heading _2" Command="local:MainWindow.HeadingCommand" CommandParameter="2" InputGestureText="Ctrl+2" />
+               <MenuItem Header="Heading _3" Command="local:MainWindow.HeadingCommand" CommandParameter="3" InputGestureText="Ctrl+3" />
+               <Separator />
+               <MenuItem Command="local:MainWindow.BulletListCommand" />
+               <MenuItem Command="local:MainWindow.NumberedListCommand" />
+               <MenuItem Command="local:MainWindow.TaskListCommand" />
+               <MenuItem Command="local:MainWindow.QuoteCommand" />
+            </MenuItem>
+            <MenuItem Header="_Insert">
+               <MenuItem Command="local:MainWindow.ImageCommand" Header="_Image…" />
+               <MenuItem Command="local:MainWindow.TableCommand" />
+               <MenuItem Command="local:MainWindow.CodeBlockCommand" />
+               <MenuItem Command="local:MainWindow.RuleCommand" />
+               <MenuItem Command="local:MainWindow.DateCommand" />
             </MenuItem>
             <MenuItem Header="_View">
+               <MenuItem x:Name="LayoutEditorItem" Header="_Editor only" Command="local:MainWindow.LayoutCommand" CommandParameter="Editor" InputGestureText="Ctrl+Shift+1" />
+               <MenuItem x:Name="LayoutSplitItem" Header="Editor and _preview" Command="local:MainWindow.LayoutCommand" CommandParameter="Split" InputGestureText="Ctrl+Shift+2" />
+               <MenuItem x:Name="LayoutPreviewItem" Header="Preview o_nly" Command="local:MainWindow.LayoutCommand" CommandParameter="Preview" InputGestureText="Ctrl+Shift+3" />
+               <Separator />
+               <MenuItem x:Name="OutlineItem" Command="local:MainWindow.OutlineCommand" />
+               <MenuItem x:Name="ToolbarItem" Header="_Toolbar" IsCheckable="True" Click="ViewOption_Click" />
+               <Separator />
                <MenuItem x:Name="SyncScrollItem" Header="_Sync preview scrolling" IsCheckable="True" Click="ViewOption_Click" />
                <MenuItem x:Name="WordWrapItem" Header="_Word wrap" IsCheckable="True" Click="ViewOption_Click" />
                <MenuItem x:Name="LineNumbersItem" Header="_Line numbers" IsCheckable="True" Click="ViewOption_Click" />
+               <Separator />
+               <MenuItem Header="Zoom _in" Command="local:MainWindow.ZoomCommand" CommandParameter="1" InputGestureText="Ctrl++" />
+               <MenuItem Header="Zoom _out" Command="local:MainWindow.ZoomCommand" CommandParameter="-1" InputGestureText="Ctrl+-" />
+               <MenuItem Header="_Reset zoom" Command="local:MainWindow.ZoomCommand" CommandParameter="0" InputGestureText="Ctrl+0" />
             </MenuItem>
             <MenuItem Header="_Help">
                <MenuItem Header="Markdown _cheat sheet" Click="CheatSheet_Click" />
+               <MenuItem Header="_Keyboard shortcuts" Click="Shortcuts_Click" />
             </MenuItem>
          </Menu>
+      </Border>
+
+      <!-- Formatting toolbar -->
+      <Border x:Name="Toolbar" DockPanel.Dock="Top" Background="{StaticResource ChromeBackground}" BorderBrush="{StaticResource ChromeBorder}" BorderThickness="0,0,0,1" Padding="6,3">
+         <WrapPanel>
+            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.TodayNoteCommand" ToolTip="Today's note (Ctrl+T)">
+               <StackPanel Orientation="Horizontal">
+                  <TextBlock Style="{StaticResource Icon}" Text="&#xE787;" VerticalAlignment="Center" />
+                  <TextBlock Text="Today" Margin="5,0,0,0" />
+               </StackPanel>
+            </Button>
+            <Border Style="{StaticResource ToolSeparator}" />
+            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.HeadingCommand" CommandParameter="1" ToolTip="Heading 1 (Ctrl+1)" Content="H1" FontWeight="SemiBold" />
+            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.HeadingCommand" CommandParameter="2" ToolTip="Heading 2 (Ctrl+2)" Content="H2" FontWeight="SemiBold" />
+            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.HeadingCommand" CommandParameter="3" ToolTip="Heading 3 (Ctrl+3)" Content="H3" FontWeight="SemiBold" />
+            <Border Style="{StaticResource ToolSeparator}" />
+            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.BoldCommand" ToolTip="Bold (Ctrl+B)">
+               <TextBlock Text="B" FontWeight="Bold" FontSize="14" />
+            </Button>
+            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.ItalicCommand" ToolTip="Italic (Ctrl+I)">
+               <TextBlock Text="I" FontStyle="Italic" FontFamily="Georgia" FontSize="14" />
+            </Button>
+            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.StrikeCommand" ToolTip="Strikethrough (Ctrl+Shift+X)">
+               <TextBlock Text="S" TextDecorations="Strikethrough" FontSize="14" />
+            </Button>
+            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.CodeCommand" ToolTip="Inline code (Ctrl+Shift+D)">
+               <TextBlock Style="{StaticResource Icon}" Text="&#xE943;" />
+            </Button>
+            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.LinkCommand" ToolTip="Link (Ctrl+K)">
+               <TextBlock Style="{StaticResource Icon}" Text="&#xE71B;" />
+            </Button>
+            <Border Style="{StaticResource ToolSeparator}" />
+            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.BulletListCommand" ToolTip="Bulleted list (Ctrl+Shift+8)">
+               <TextBlock Style="{StaticResource Icon}" Text="&#xE8FD;" />
+            </Button>
+            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.NumberedListCommand" ToolTip="Numbered list (Ctrl+Shift+7)" Content="1." FontWeight="SemiBold" />
+            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.TaskListCommand" ToolTip="Task list (Ctrl+Shift+9)">
+               <TextBlock Style="{StaticResource Icon}" Text="&#xE73A;" />
+            </Button>
+            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.QuoteCommand" ToolTip="Quote (Ctrl+Shift+Q)" Content="&#x201C;&#x201D;" FontSize="16" FontWeight="Bold" />
+            <Border Style="{StaticResource ToolSeparator}" />
+            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.ImageCommand" ToolTip="Image… (Ctrl+Shift+I). You can also paste a screenshot or drop an image file.">
+               <TextBlock Style="{StaticResource Icon}" Text="&#xE8B9;" />
+            </Button>
+            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.TableCommand" ToolTip="Table" Content="Table" />
+            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.CodeBlockCommand" ToolTip="Code block" Content="{}{ }" FontFamily="Cascadia Mono, Consolas" />
+            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.RuleCommand" ToolTip="Horizontal line" Content="&#x2015;" />
+            <Button Style="{StaticResource ToolButton}" Command="local:MainWindow.DateCommand" ToolTip="Insert date and time (F5)">
+               <TextBlock Style="{StaticResource Icon}" Text="&#xE823;" />
+            </Button>
+            <Border Style="{StaticResource ToolSeparator}" />
+            <Button x:Name="OutlineButton" Style="{StaticResource ToolButton}" Command="local:MainWindow.OutlineCommand" ToolTip="Outline (Ctrl+Shift+O)" Content="Outline" />
+            <Button x:Name="WriteButton" Style="{StaticResource ToolButton}" Command="local:MainWindow.LayoutCommand" CommandParameter="Editor" ToolTip="Editor only (Ctrl+Shift+1)" Content="Write" />
+            <Button x:Name="SplitButton" Style="{StaticResource ToolButton}" Command="local:MainWindow.LayoutCommand" CommandParameter="Split" ToolTip="Editor and preview (Ctrl+Shift+2)" Content="Split" />
+            <Button x:Name="ReadButton" Style="{StaticResource ToolButton}" Command="local:MainWindow.LayoutCommand" CommandParameter="Preview" ToolTip="Preview only (Ctrl+Shift+3)" Content="Read" />
+         </WrapPanel>
       </Border>
 
       <!-- Status bar -->
@@ -82,33 +249,69 @@
          <StatusBarItem DockPanel.Dock="Right">
             <TextBlock x:Name="WordCountText" />
          </StatusBarItem>
+         <StatusBarItem DockPanel.Dock="Right">
+            <TextBlock x:Name="ZoomText" />
+         </StatusBarItem>
          <StatusBarItem>
             <TextBlock x:Name="StatusText" TextTrimming="CharacterEllipsis" />
          </StatusBarItem>
       </StatusBar>
 
-      <!-- Editor | Preview -->
-      <Grid>
-         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*" MinWidth="220" />
-            <ColumnDefinition Width="4" />
-            <ColumnDefinition Width="*" MinWidth="220" />
-         </Grid.ColumnDefinitions>
+      <!-- Outline | Editor | Preview -->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="OutlineColumn" Width="0" />
+                <ColumnDefinition x:Name="OutlineSplitterColumn" Width="0" />
+                <ColumnDefinition x:Name="EditorColumn" Width="*" />
+                <ColumnDefinition x:Name="PreviewSplitterColumn" Width="4" />
+                <ColumnDefinition x:Name="PreviewColumn" Width="*" />
+            </Grid.ColumnDefinitions>
 
-         <ae:TextEditor x:Name="Editor" Grid.Column="0"
-                        FontFamily="Cascadia Mono, Consolas" FontSize="14" Padding="6,8,0,0"
-                        Background="{StaticResource EditorBackground}" Foreground="{StaticResource EditorForeground}"
-                        LineNumbersForeground="{StaticResource EditorGutter}"
-                        HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
-                        TextChanged="Editor_TextChanged" />
+            <DockPanel x:Name="OutlinePanel" Grid.Column="0" Background="{StaticResource ChromeBackground}">
+                <TextBlock DockPanel.Dock="Top" Text="OUTLINE" FontSize="11" FontWeight="SemiBold" Foreground="#8A8A92" Margin="12,10,8,6" />
+                <TextBlock x:Name="OutlineEmpty" DockPanel.Dock="Top" Text="Headings (# Title) show up here." TextWrapping="Wrap"
+                       FontSize="12" Foreground="#8A8A92" Margin="12,0,8,0" />
+                <ListBox x:Name="OutlineList" BorderThickness="0" Background="Transparent" FontSize="13" Padding="0,0,0,8"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="OutlineList_SelectionChanged">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding Text}" Margin="{Binding Indent}" FontWeight="{Binding Weight}"
+                                TextTrimming="CharacterEllipsis" ToolTip="{Binding Text}" />
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+            <GridSplitter x:Name="OutlineSplitter" Grid.Column="1" HorizontalAlignment="Stretch" Background="{StaticResource ChromeBorder}" />
 
-         <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="#2A2A30" />
+            <Grid x:Name="EditorPanel" Grid.Column="2">
+                <ae:TextEditor x:Name="Editor"
+                           FontFamily="Cascadia Mono, Consolas" FontSize="15" Padding="14,12,8,0"
+                           Background="{StaticResource EditorBackground}" Foreground="{StaticResource EditorForeground}"
+                           LineNumbersForeground="{StaticResource EditorGutter}"
+                           HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                           TextChanged="Editor_TextChanged" />
+                <!-- Shown while the document is empty. -->
+                <StackPanel x:Name="EmptyHint" IsHitTestVisible="False" Margin="64,56,24,0" VerticalAlignment="Top">
+                    <TextBlock Text="Start typing…" FontSize="20" Foreground="#6A6F78" />
+                    <TextBlock FontSize="13" Foreground="#5A5F66" Margin="0,10,0,0" LineHeight="22" TextWrapping="Wrap">
+                  Ctrl+T opens today's note · File → New from template for meetings, reports and to-do lists<LineBreak />
+                  Lists continue when you press Enter · Tab and Shift+Tab nest them<LineBreak />
+                  Paste a screenshot or drop an image to add it to the note
+                    </TextBlock>
+                </StackPanel>
+            </Grid>
 
-         <Grid Grid.Column="2" Background="#0F1117">
-            <wv2:WebView2 x:Name="Preview" />
-            <TextBlock x:Name="PreviewError" Visibility="Collapsed" TextWrapping="Wrap" Margin="24"
+            <Grid Grid.Column="2" Background="#0F0F11">
+
+                <GridSplitter x:Name="PreviewSplitter" Grid.Column="3" HorizontalAlignment="Stretch" Background="#2A2A30" />
+
+                <Grid x:Name="PreviewPanel" Grid.Column="4" Background="#0F0F11">
+
+                    <wv2:WebView2 x:Name="Preview" />
+                    <TextBlock x:Name="PreviewError" Visibility="Collapsed" TextWrapping="Wrap" Margin="24"
                        Foreground="#F48771" VerticalAlignment="Center" HorizontalAlignment="Center" />
-         </Grid>
-      </Grid>
-   </DockPanel>
+                </Grid>
+            </Grid>
+        </Grid>
+    </DockPanel>
 </Window>
