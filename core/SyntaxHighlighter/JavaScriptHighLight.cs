@@ -84,7 +84,7 @@ namespace Md2h {
       // - mlcm: multi-line comments /* ... */
       // - tmpl: template literals `...` with escape handling
       // - str: string literals "..." or '...' with escape handling
-      // - regex: regular expressions /.../ with optional flags (g, i, m, s, u, y)
+      // - regex: regular expressions /.../ with optional flags (d, g, i, m, s, u, v, y)
       // - num: numeric literals (integers, decimals, hex 0x, octal 0o, binary 0b, scientific notation)
       // - id: identifiers (alphanumeric + underscore + $, starting with letter, underscore, or $)
       // - pun: punctuation and operators (balanced set for typical JavaScript code)
@@ -95,16 +95,8 @@ namespace Md2h {
       // - Template literals handle escaped backticks: \`
       // - Regex detection is pragmatic (handles common patterns; full regex parsing is complex).
       private static readonly Regex Tokenizer = new Regex (
-          // Single-line comment
-          @"(?<cm>//[^\r\n]*)" +
-          // Multi-line comment
-          @"|(?<mlcm>/\*[\s\S]*?\*/)" +
-          // Template literal: `...` with escape handling (\`)
-          @"|(?<tmpl>`(?:\\.|[^\\`])*`)" +
-          // String literal: "..." or '...' with escape handling
-          @"|(?<str>""(?:\\.|[^""\\])*""|'(?:\\.|[^'\\])*')" +
-          // Regular expression: /.../ with optional flags; basic heuristic to avoid division confusion
-          @"|(?<regex>/(?:[^/\\\r\n]|\\.)+/[gimsuvy]*)" +
+          // Comments, template literals, strings and regular expressions (shared with TypeScript)
+          UtilsSynHL.JsLiterals +
           // Number: integers, decimals, hex (0x), octal (0o), binary (0b), scientific notation
           @"|(?<num>\b(?:0[xX][0-9a-fA-F]+|0[oO][0-7]+|0[bB][01]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b)" +
           // Identifier: $ and _ allowed anywhere, letter or $ or _ to start

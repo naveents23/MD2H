@@ -26,6 +26,9 @@
   <ItemGroup>
     <Compile Include="..\editor\MarkdownEditing.cs" Link="Editor\MarkdownEditing.cs" />
     <Compile Include="..\editor\NoteTemplates.cs" Link="Editor\NoteTemplates.cs" />
+    <Compile Include="..\editor\NoteFile.cs" Link="Editor\NoteFile.cs" />
+    <Compile Include="..\editor\Draft.cs" Link="Editor\Draft.cs" />
+    <Compile Include="..\editor\NoteLinks.cs" Link="Editor\NoteLinks.cs" />
   </ItemGroup>
 
 </Project>

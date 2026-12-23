@@ -4,17 +4,26 @@ namespace Md2h.Markdown;
 
 /// <summary>
 /// Stage 1 of parsing: splits Markdown text into blocks. Follows CommonMark for the common cases, plus
-/// GitHub tables, task lists and strikethrough.
+/// GitHub tables, task lists, alerts and strikethrough, and front matter.
 /// Containers (block quotes, list items) collect their own lines, remove the "&gt; " or indentation,
-/// and parse those lines recursively, so nesting works to any depth.
+/// and parse those lines recursively, up to <see cref="MaxNesting"/> levels deep.
 /// Inline text is parsed afterwards (stage 2), once all [link]: definitions anywhere in the document are known.
 /// </summary>
 internal static partial class BlockParser {
+   /// <summary>
+   /// How deep blocks, and separately inlines, may nest; markers beyond that are plain text. Far more than any real
+   /// document needs, and low enough that walking the tree cannot overflow the stack, which would end the program.
+   /// </summary>
+   public const int MaxNesting = 100;
+
    #region Entry point ----------------------------------------------
    public static MarkdownDocument Parse (string text) {
       var ctx = new Context ();
       var doc = new MarkdownDocument ();
-      doc.Children.AddRange (ParseBlocks (SplitLines (text ?? ""), ctx));
+      var lines = SplitLines (text ?? "");
+      int skip = FrontMatterLength (lines.ConvertAll (l => l.Text));
+      for (int i = 1; i < skip - 1; i++) ReadFrontMatter (lines[i].Text, doc.FrontMatter);
+      doc.Children.AddRange (ParseBlocks (lines[skip..], ctx, depth: 0));
       foreach (var (target, raw) in ctx.PendingInlines)
          target.AddRange (InlineParser.Parse (raw, ctx.References));
       return doc;
@@ -57,8 +66,35 @@ internal static partial class BlockParser {
    }
    #endregion
 
+   #region Front matter ---------------------------------------------
+   // Front matter is "---" on the very first line, then "key: value" lines, then "---" or "...".
+   // If anything else stands between the two, the first line is an ordinary horizontal rule.
+   public static int FrontMatterLength (IReadOnlyList<string> lines) {
+      if (lines.Count == 0 || lines[0].TrimEnd () != "---") return 0;
+      bool hasKey = false;
+      for (int i = 1; i < lines.Count; i++) {
+         var t = lines[i].TrimEnd ();
+         if (t is "---" or "...") return hasKey ? i + 1 : 0;
+         if (KeyRx ().IsMatch (t)) hasKey = true;
+         else if (!(t.Length == 0 || t[0] is ' ' or '\t' or '#' || t == "-" || t.StartsWith ("- "))) return 0;
+      }
+      return 0;
+   }
+
+   static void ReadFrontMatter (string line, Dictionary<string, string> values) {
+      if (KeyRx ().Match (line) is not { Success: true } m) return;
+      var value = m.Groups[2].Value.Trim ();
+      if (value.Length == 0 || value[0] is '|' or '>') return; // the value is a list or text on the lines below
+      if (value.Length > 1 && value[0] == value[^1]) {
+         if (value[0] == '"') value = value[1..^1].Replace ("\\\"", "\"");
+         else if (value[0] == '\'') value = value[1..^1].Replace ("''", "'");
+      }
+      values[m.Groups[1].Value.TrimEnd ()] = value;
+   }
+   #endregion
+
    #region Block loop -----------------------------------------------
-   static List<Block> ParseBlocks (List<Ln> lines, Context ctx) {
+   static List<Block> ParseBlocks (List<Ln> lines, Context ctx, int depth) {
       var blocks = new List<Block> ();
       int i = 0;
       while (i < lines.Count) {
@@ -71,11 +107,11 @@ internal static partial class BlockParser {
          Match m;
          if ((m = FenceRx ().Match (s)).Success) blocks.Add (FencedCode (lines, ref i, ind, m));
          else if ((m = AtxRx ().Match (s)).Success) {
-            blocks.Add (new HeadingBlock { Line = lines[i].No, Level = m.Groups[1].Length, Inlines = ctx.Inlines (m.Groups[2].Value) });
+            blocks.Add (new HeadingBlock { Line = lines[i].No, Level = m.Groups[1].Length, Inlines = ctx.Inlines (HeadingText (m.Groups[2].Value)) });
             i++;
          } else if (HrRx ().IsMatch (s)) { blocks.Add (new ThematicBreakBlock { Line = lines[i].No }); i++; }
-         else if (s.StartsWith ('>')) blocks.Add (Quote (lines, ref i, ctx));
-         else if (ListMarker.TryParse (s, out var marker)) blocks.Add (List (lines, ref i, ctx, marker));
+         else if (depth < MaxNesting && s.StartsWith ('>')) blocks.Add (Quote (lines, ref i, ctx, depth));
+         else if (depth < MaxNesting && ListMarker.TryParse (s, out var marker)) blocks.Add (List (lines, ref i, ctx, marker, depth));
          else if (HtmlBlockKind (s, interrupting: false) is { } kind) blocks.Add (Html (lines, ref i, kind));
          else if (IsTableStart (lines, i)) blocks.Add (Table (lines, ref i, ctx));
          else if (Paragraph (lines, ref i, ctx) is { } para) blocks.Add (para);
@@ -85,6 +121,13 @@ internal static partial class BlockParser {
    #endregion
 
    #region Leaf blocks ----------------------------------------------
+   // "Title ##" is just "Title", but "C#" keeps its #.
+   static string HeadingText (string s) {
+      s = s.TrimEnd ();
+      var open = s.TrimEnd ('#');
+      return open.Length == 0 || open[^1] is ' ' or '\t' ? open.TrimEnd () : s;
+   }
+
    static CodeBlock IndentedCode (List<Ln> lines, ref int i) {
       int start = lines[i].No;
       var code = new List<string> ();
@@ -110,8 +153,8 @@ internal static partial class BlockParser {
          if (ind < 4 && IsClosingFence (t[ind..], fenceChar, fenceLen)) { i++; break; }
          code.Add (RemoveIndent (t, fenceIndent)); // content is un-indented by the fence's own indent
       }
-      var language = info.Length == 0 ? null : info.Split (' ', '\t')[0];
-      return new CodeBlock { Line = start, Language = language, Code = string.Join ("\n", code) };
+      var language = info.Split (' ', '\t', '{', ',', ':')[0]; // the rest, like {1,2} or title="x", is for other tools
+      return new CodeBlock { Line = start, Language = language.Length == 0 ? null : language, Code = string.Join ("\n", code) };
    }
 
    static bool IsClosingFence (string s, char fenceChar, int fenceLen) {
@@ -162,10 +205,16 @@ internal static partial class BlockParser {
       // [label]: url "title" lines at the start of a paragraph are link definitions, not text.
       while (text.Count > 0 && RefDefRx ().Match (text[0]) is { Success: true } d) {
          var label = LinkReference.Normalize (d.Groups[1].Value);
-         var title = d.Groups[3].Success ? d.Groups[3].Value : d.Groups[4].Success ? d.Groups[4].Value : d.Groups[5].Success ? d.Groups[5].Value : null;
-         ctx.References.TryAdd (label, new LinkReference (d.Groups[2].Value, title)); // first definition wins
-         text.RemoveAt (0);
-         line++;
+         var url = InlineParser.Unescape (d.Groups[2].Success ? d.Groups[2].Value : d.Groups[3].Value);
+         var title = d.Groups[4];
+         int used = 1;
+         if (!title.Success && text.Count > 1 && TitleRx ().Match (text[1]) is { Success: true } t) { // title on a line of its own
+            title = t.Groups[1];
+            used = 2;
+         }
+         ctx.References.TryAdd (label, new LinkReference (url, title.Success ? InlineParser.Unescape (title.Value[1..^1]) : null)); // first definition wins
+         text.RemoveRange (0, used);
+         line += used;
       }
       if (text.Count == 0) return null;
       text[^1] = text[^1].TrimEnd ();
@@ -197,9 +246,10 @@ internal static partial class BlockParser {
 
    // Things that may start right after a paragraph line, without a blank line in between.
    static bool InterruptsParagraph (string s) =>
-      FenceRx ().IsMatch (s) || AtxRx ().IsMatch (s) || HrRx ().IsMatch (s) || s.StartsWith ('>')
+      s.Length > 0 && !char.IsLetter (s[0]) // most lines start with a letter, which saves the checks below
+      && (FenceRx ().IsMatch (s) || AtxRx ().IsMatch (s) || HrRx ().IsMatch (s) || s.StartsWith ('>')
       || (ListMarker.TryParse (s, out var m) && !m.Empty && (!m.Ordered || m.Number == 1))
-      || HtmlBlockKind (s, interrupting: true) is not null;
+      || HtmlBlockKind (s, interrupting: true) is not null);
    #endregion
 
    #region Tables ---------------------------------------------------
@@ -223,13 +273,14 @@ internal static partial class BlockParser {
          _ => TableAlign.None
       }).ToList ();
       var table = new TableBlock { Line = start, Aligns = aligns, Header = [.. header.Select (ctx.Inlines)] };
+      int padding = 100_000; // limit on added empty cells, so a very wide header above many short rows cannot fill the memory
       for (i += 2; i < lines.Count; i++) {
          var t = lines[i].Text;
          if (IsBlank (t)) break;
          int ind = Indent (t);
          if (ind < 4 && InterruptsParagraph (t[ind..])) break;
          var cells = SplitRow (t);
-         while (cells.Count < header.Count) cells.Add ("");
+         for (; cells.Count < header.Count && padding > 0; padding--) cells.Add ("");
          table.Rows.Add ([.. cells.Take (header.Count).Select (ctx.Inlines)]);
       }
       return table;
@@ -243,13 +294,17 @@ internal static partial class BlockParser {
       var cells = new List<string> ();
       var sb = new System.Text.StringBuilder ();
       int codeTicks = 0;
+      var unclosed = new HashSet<int> (); // lengths that are not looked for again, or a line full of ` would take minutes
       for (int k = 0; k < row.Length; k++) {
          char c = row[k];
          if (c == '\\' && k + 1 < row.Length && row[k + 1] == '|') { sb.Append ('|'); k++; continue; }
+         if (c == '\\' && k + 1 < row.Length && codeTicks == 0) { sb.Append (c).Append (row[++k]); continue; } // \` is not code
          if (c == '`') {
-            int run = 1;
-            while (k + run < row.Length && row[k + run] == '`') run++;
-            codeTicks = codeTicks == 0 ? run : codeTicks == run ? 0 : codeTicks;
+            int run = TickRun (row, k);
+            if (codeTicks == run) codeTicks = 0;
+            else if (codeTicks == 0 && !unclosed.Contains (run)) {
+               if (HasClosingTicks (row, k + run, run)) codeTicks = run; else unclosed.Add (run);
+            }
             sb.Append ('`', run); k += run - 1; continue;
          }
          if (c == '|' && codeTicks == 0) { cells.Add (sb.ToString ().Trim ()); sb.Clear (); continue; }
@@ -258,11 +313,27 @@ internal static partial class BlockParser {
       cells.Add (sb.ToString ().Trim ());
       return cells;
    }
+
+   static int TickRun (string s, int at) {
+      int n = 0;
+      while (at + n < s.Length && s[at + n] == '`') n++;
+      return n;
+   }
+
+   // Backticks only start code when a run of the same length follows; a lone ` is just a character.
+   static bool HasClosingTicks (string row, int from, int run) {
+      for (int k = row.IndexOf ('`', from); k >= 0; k = row.IndexOf ('`', k)) {
+         int n = TickRun (row, k);
+         if (n == run) return true;
+         k += n;
+      }
+      return false;
+   }
    #endregion
 
    #region Containers -----------------------------------------------
    // Lines starting with '>' (plus "lazy" paragraph lines without it) form the quote's content.
-   static QuoteBlock Quote (List<Ln> lines, ref int i, Context ctx) {
+   static QuoteBlock Quote (List<Ln> lines, ref int i, Context ctx, int depth) {
       int start = lines[i].No;
       var inner = new List<Ln> ();
       bool inParagraph = false;
@@ -279,12 +350,18 @@ internal static partial class BlockParser {
             inner.Add (new Ln (t, lines[i].No)); // lazy continuation of a quoted paragraph
          } else break;
       }
-      var quote = new QuoteBlock { Line = start };
-      quote.Children.AddRange (ParseBlocks (inner, ctx));
+      // GitHub alert: "[!NOTE]" alone on the first line, with some text below it.
+      string? alert = null;
+      if (AlertRx ().Match (inner[0].Text) is { Success: true } m && inner.Skip (1).Any (l => !IsBlank (l.Text))) {
+         alert = m.Groups[1].Value.ToLowerInvariant ();
+         inner.RemoveAt (0);
+      }
+      var quote = new QuoteBlock { Line = start, Alert = alert };
+      quote.Children.AddRange (ParseBlocks (inner, ctx, depth + 1));
       return quote;
    }
 
-   static ListBlock List (List<Ln> lines, ref int i, Context ctx, ListMarker first) {
+   static ListBlock List (List<Ln> lines, ref int i, Context ctx, ListMarker first, int depth) {
       var list = new ListBlock { Line = lines[i].No, Ordered = first.Ordered, Start = first.Ordered ? first.Number : 1 };
       while (i < lines.Count) {
          var t = lines[i].Text;
@@ -296,8 +373,9 @@ internal static partial class BlockParser {
          int itemLine = lines[i].No;
          var s = t[ind..];
          var item = new List<Ln> { new (s.Length > marker.ContentOffset ? s[marker.ContentOffset..] : "", itemLine) };
-         bool prevBlank = marker.Empty;
+         bool prevBlank = marker.Empty, hasFence = false;
          for (i++; i < lines.Count; i++) {
+            hasFence |= FenceRx ().IsMatch (item[^1].Text.TrimStart ());
             var u = lines[i].Text;
             if (IsBlank (u)) {
                if (marker.Empty && item.Count == 1) break; // an item can start with at most one blank line
@@ -306,7 +384,7 @@ internal static partial class BlockParser {
             int uInd = Indent (u);
             if (uInd >= width) { item.Add (new Ln (u[width..], lines[i].No)); prevBlank = false; continue; }
             var us = u[uInd..];
-            if (!prevBlank && !InterruptsParagraph (us) && !ListMarker.TryParse (us, out _) && LastIsParagraphText (item)) {
+            if (!prevBlank && !hasFence && !InterruptsParagraph (us) && !ListMarker.TryParse (us, out _) && IsParagraphText (item[^1].Text)) {
                item.Add (new Ln (us, lines[i].No)); continue; // lazy continuation
             }
             break;
@@ -323,7 +401,7 @@ internal static partial class BlockParser {
          }
 
          var block = new ListItemBlock { Line = itemLine, Checked = isChecked };
-         block.Children.AddRange (ParseBlocks (item, ctx));
+         block.Children.AddRange (ParseBlocks (item, ctx, depth + 1));
          list.Items.Add (block);
 
          // Blank lines between this item's own blocks make the list loose.
@@ -337,10 +415,7 @@ internal static partial class BlockParser {
       return list;
    }
 
-   static bool LastIsParagraphText (List<Ln> item) {
-      var last = item[^1].Text;
-      return !IsBlank (last) && Indent (last) < 4 && !InterruptsParagraph (last.TrimStart ()) && !item.Any (l => FenceRx ().IsMatch (l.Text.TrimStart ()));
-   }
+   static bool IsParagraphText (string s) => !IsBlank (s) && Indent (s) < 4 && !InterruptsParagraph (s.TrimStart ());
 
    /// <summary>A list item marker: "-", "+", "*", "1." or "1)" followed by a space or end of line.</summary>
    readonly record struct ListMarker (bool Ordered, char Delimiter, int Number, int ContentOffset, bool Empty) {
@@ -377,16 +452,23 @@ internal static partial class BlockParser {
       return s[n..];
    }
 
-   [GeneratedRegex (@"^(`{3,}|~{3,})[ \t]*([^`]*?)[ \t]*$")] private static partial Regex FenceRx ();
-   [GeneratedRegex (@"^(#{1,6})(?:[ \t]+(.*?))??(?:[ \t]+#+)?[ \t]*$")] private static partial Regex AtxRx ();
+   // A link title in quotes or parentheses.
+   const string Title = @"(""(?:\\.|[^""\\])*""|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))";
+
+   [GeneratedRegex (@"^(\w[\w .-]*):(?:[ \t]+(.*))?$")] private static partial Regex KeyRx ();
+   [GeneratedRegex (@"^((?>`{3,}|~{3,}))([^`]*)$")] private static partial Regex FenceRx ();
+   [GeneratedRegex (@"^(#{1,6})(?:[ \t]+(.*))?$")] private static partial Regex AtxRx ();
    [GeneratedRegex (@"^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$")] private static partial Regex HrRx ();
    [GeneratedRegex (@"^(=+|-+)[ \t]*$")] private static partial Regex SetextRx ();
    [GeneratedRegex (@"^(?:([-+*])|(\d{1,9})([.)]))([ \t]+|$)")] private static partial Regex ListRx ();
    [GeneratedRegex (@"^\[([ xX])\](?:[ \t]+|$)")] private static partial Regex TaskRx ();
+   [GeneratedRegex (@"^ {0,3}\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*$", RegexOptions.IgnoreCase)] private static partial Regex AlertRx ();
    [GeneratedRegex (@"^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$")] private static partial Regex TableDelimRx ();
    [GeneratedRegex (@"^</?([A-Za-z][A-Za-z0-9-]*)(?:[\s/>]|$)")] private static partial Regex HtmlTagRx ();
    [GeneratedRegex (@"^</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>\s*$")] private static partial Regex LoneTagRx ();
-   [GeneratedRegex (@"^ {0,3}\[([^\]]+)\]:[ \t]*<?([^\s>]+)>?(?:[ \t]+(?:""([^""]*)""|'([^']*)'|\(([^)]*)\)))?[ \t]*$")] private static partial Regex RefDefRx ();
+   // A label starting with ^ is a footnote; its text must stay on the page.
+   [GeneratedRegex (@"^ {0,3}\[(?!\^)([^\]]+)\]:[ \t]*(?:<([^<>]*)>|([^\s<]\S*))(?:[ \t]+" + Title + @")?[ \t]*$")] private static partial Regex RefDefRx ();
+   [GeneratedRegex (@"^" + Title + @"[ \t]*$")] private static partial Regex TitleRx ();
    #endregion
 }
 

@@ -42,11 +42,18 @@ public partial class MainWindow : Window {
       RebuildRecentMenu ();
       mRenderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds (200) };
       mRenderTimer.Tick += (_, _) => { mRenderTimer.Stop (); RenderPreview (keepPosition: true); };
+      mDiskTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds (2) };
+      mDiskTimer.Tick += (_, _) => CheckDisk ();
+      Ask = (text, title, buttons, image) => MessageBox.Show (this, text, title, buttons, image);
       Loaded += async (_, _) => {
-         await InitPreviewAsync ();
-         if (App.StartupFile is { } file) LoadFile (file);
-         else NewDocument ();
+         // The note comes first: the preview takes a moment to start, and anything typed meanwhile has to stay.
+         if (App.StartupFile is not { } file || !LoadFile (file)) NewDocument ();
          Editor.Focus ();
+         mFoundDrafts = Draft.FindLeftBehind (DraftFolder);
+         UpdateMessageBar ();
+         mDiskTimer.Start ();
+         await InitPreviewAsync ();
+         RenderPreview (keepPosition: false);
       };
    }
 
@@ -60,20 +67,21 @@ public partial class MainWindow : Window {
       }
 
       var area = Editor.TextArea;
-      area.SelectionBrush = new SolidColorBrush (Color.FromArgb (0x80, 0x26, 0x4F, 0x78));
+      area.SelectionBrush = new SolidColorBrush (Color.FromRgb (0x2A, 0x56, 0x85));
       area.SelectionForeground = null;
       area.SelectionBorder = null;
       area.Caret.CaretBrush = Brushes.White;
       area.TextView.CurrentLineBackground = new SolidColorBrush (Color.FromArgb (0x18, 0xFF, 0xFF, 0xFF));
       area.TextView.CurrentLineBorder = new Pen (Brushes.Transparent, 0);
       area.TextView.LinkTextForegroundBrush = new SolidColorBrush (Color.FromRgb (0x6C, 0xB6, 0xFF));
+      System.Windows.Automation.AutomationProperties.SetName (area, "Text"); // for screen readers
       Editor.Options.HighlightCurrentLine = true;
       Editor.Options.ConvertTabsToSpaces = true;
       Editor.Options.IndentationSize = 2;
       Editor.Options.EnableEmailHyperlinks = false;
       Editor.Options.RequireControlModifierForHyperlinkClick = true;
 
-      SearchPanel.Install (Editor); // Ctrl+F
+      SearchPanel.Install (Editor).MarkerBrush = new SolidColorBrush (Color.FromRgb (0x5C, 0x4A, 0x00)); // Ctrl+F; its own light green hides the text
       // IsModified changes after TextChanged has fired, so watch the property itself for the title's "unsaved" dot.
       System.ComponentModel.DependencyPropertyDescriptor.FromProperty (ICSharpCode.AvalonEdit.TextEditor.IsModifiedProperty, typeof (ICSharpCode.AvalonEdit.TextEditor))
          .AddValueChanged (Editor, (_, _) => UpdateTitle ());
@@ -86,7 +94,7 @@ public partial class MainWindow : Window {
    async Task InitPreviewAsync () {
       try {
          // Keep WebView2's cache out of the program folder.
-         var dataDir = Path.Combine (Environment.GetFolderPath (Environment.SpecialFolder.LocalApplicationData), "Md2h", "WebView2");
+         var dataDir = Path.Combine (AppData.Folder, "WebView2");
          var env = await CoreWebView2Environment.CreateAsync (null, dataDir);
          Preview.DefaultBackgroundColor = System.Drawing.Color.FromArgb (0x0F, 0x11, 0x17); // site dark theme --bg
          await Preview.EnsureCoreWebView2Async (env);
@@ -95,9 +103,21 @@ public partial class MainWindow : Window {
          core.Settings.IsStatusBarEnabled = false;
          core.Settings.AreDefaultContextMenusEnabled = false;
          await core.AddScriptToExecuteOnDocumentCreatedAsync (ScrollSyncScript);
-         core.NavigationStarting += Preview_NavigationStarting;
+         await core.AddScriptToExecuteOnDocumentCreatedAsync (LinkClickScript.Replace ("KEY", mClickKey));
+         core.WebMessageReceived += (_, e) => {
+            if (e.WebMessageAsJson.StartsWith ('"' + mClickKey)) FollowClick (e.TryGetWebMessageAsString ()[mClickKey.Length..]);
+         };
+         // Only our own page loads in the preview, and that always comes as a "data:" address, which a page can't go to by itself.
+         core.NavigationStarting += (_, e) => e.Cancel = !e.Uri.StartsWith ("data:", StringComparison.Ordinal);
+         core.DOMContentLoaded += (_, _) => RestorePreviewScroll (); // before the pictures are in, so the page doesn't jump
          core.NavigationCompleted += Preview_NavigationCompleted;
-         core.NewWindowRequested += (_, e) => { e.Handled = true; OpenExternal (e.Uri); };
+         core.NewWindowRequested += (_, e) => e.Handled = true;
+         core.DownloadStarting += (_, e) => e.Cancel = true;
+         core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true; // a note must not start other programs
+         core.AddWebResourceRequestedFilter (NoteLinks.Host + "*", CoreWebView2WebResourceContext.Image);
+         core.AddWebResourceRequestedFilter (NoteLinks.Host + "*", CoreWebView2WebResourceContext.Media); // video and sound
+         core.WebResourceRequested += (_, e) => SendPicture (env, e, mPictures);
+         core.ProcessFailed += Preview_ProcessFailed;
          mPreviewReady = true;
          ApplyZoom ();
       } catch (WebView2RuntimeNotFoundException) {
@@ -112,33 +132,73 @@ public partial class MainWindow : Window {
       UpdateWordCount ();
       UpdateOutline ();
       if (!mPreviewReady) return;
+      int render = ++mRenderCount;
       string html;
       try {
          // Forced dark to sit beside the dark writing area; Export follows the reader's system theme instead.
-         html = MdnToHtml.ToPreviewHtml (Editor.Text, DocFolder, DocTitle, sourceLines: true, theme: "dark");
+         // Pictures get an address (see SendPicture); Export embeds them, so its page can be sent around.
+         mPictures.Clear ();
+         html = MdnToHtml.ToPreviewHtml (Editor.Text, DocFolder, DocTitle, sourceLines: true, theme: "dark",
+            imageUrl: location => mPictures.Url (location, DocFolder), linkUrl: NoteLinks.Url);
       } catch (Exception ex) {
-         SetStatus ("Preview error: " + ex.Message);
+         ShowPreviewError ("The preview can't show this note:\n" + ex.Message);
          return;
       }
-      mRestoreScrollY = 0;
+      double scrollY = 0;
       if (keepPosition && !mSettings.SyncScroll) {
          try {
             var y = await Preview.CoreWebView2.ExecuteScriptAsync ("window.scrollY");
-            mRestoreScrollY = double.TryParse (y, CultureInfo.InvariantCulture, out var v) ? v : 0;
+            scrollY = double.TryParse (y, CultureInfo.InvariantCulture, out var v) ? v : 0;
          } catch (Exception) { }
+         if (render != mRenderCount) return; // a newer text, or another note, was shown meanwhile
       }
-      mInternalNavigation = true;
-      Preview.CoreWebView2.NavigateToString (html);
+      mRestoreScrollY = scrollY;
+      try {
+         Preview.CoreWebView2.NavigateToString (html);
+         PreviewError.Visibility = Visibility.Collapsed;
+         Preview.Visibility = Visibility.Visible;
+      } catch (ArgumentException) { // it takes at most 1.5 MB
+         ShowPreviewError ("This note is too long for the preview.\nYou can go on writing and saving it. To read it, use File → Export as HTML page.");
+      } catch (Exception ex) {
+         ShowPreviewError ("The preview stopped working. Your text is not affected.\n" + ex.Message);
+      }
    }
 
-   // Only our own NavigateToString loads in the preview; clicked links open in the default browser instead.
-   void Preview_NavigationStarting (object? sender, CoreWebView2NavigationStartingEventArgs e) {
-      if (mInternalNavigation) { mInternalNavigation = false; return; }
-      e.Cancel = true;
-      OpenExternal (e.Uri);
+
+   // Later, because WebView2 can't wait inside its events for an answer to "Save changes?".
+   void FollowClick (string url) => Dispatcher.BeginInvoke (() => OpenLink (url));
+
+   // Hands the page the pictures it shows. Read into memory, so the files stay free for other programs.
+   static async void SendPicture (CoreWebView2Environment environment, CoreWebView2WebResourceRequestedEventArgs e, PreviewPictures pictures) {
+      using var later = e.GetDeferral ();
+      try {
+         var path = pictures.File (e.Request.Uri) ?? throw new FileNotFoundException ();
+         var bytes = await Task.Run (() => TextFile.ReadBytes (path));
+         var type = Path.GetExtension (path).Equals (".svg", StringComparison.OrdinalIgnoreCase) ? "Content-Type: image/svg+xml" : ""; // others are recognised by their content
+         e.Response = environment.CreateWebResourceResponse (new MemoryStream (bytes), 200, "OK", type);
+      } catch (Exception) {
+         e.Response = environment.CreateWebResourceResponse (null, 404, "Not found", "");
+      }
    }
 
-   async void Preview_NavigationCompleted (object? sender, CoreWebView2NavigationCompletedEventArgs e) {
+   void Preview_ProcessFailed (object? sender, CoreWebView2ProcessFailedEventArgs e) {
+      if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited)
+         ShowPreviewError ("The preview stopped working. It comes back when you go on typing.");
+      else if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) {
+         mPreviewReady = false;
+         ShowPreviewError ("The preview stopped working. Your text is not affected.\nTo get the preview back, save your note and restart the editor.");
+      }
+   }
+
+   void Preview_NavigationCompleted (object? sender, CoreWebView2NavigationCompletedEventArgs e) {
+      if (!e.IsSuccess) return; // a clicked link, or a page that was replaced before it had loaded
+      RestorePreviewScroll ();
+      if (mSection.Length == 0) return;
+      ShowSection (mSection);
+      mSection = "";
+   }
+
+   async void RestorePreviewScroll () {
       if (mSettings.SyncScroll) { SyncPreviewScroll (); return; }
       if (mRestoreScrollY > 0) {
          try { await Preview.CoreWebView2.ExecuteScriptAsync ($"window.scrollTo(0,{mRestoreScrollY.ToString (CultureInfo.InvariantCulture)})"); } catch (Exception) { }
@@ -195,15 +255,28 @@ public partial class MainWindow : Window {
       };
       """;
 
+   // Tells the editor which link was clicked. A note can hold scripts and pages that move on by themselves, and WebView2 calls
+   // some of that "user initiated", so only this script counts: the page can't fake a trusted click and doesn't know the key.
+   const string LinkClickScript = """
+      (function () {
+         'use strict';
+         const post = chrome.webview.postMessage.bind(chrome.webview);
+         function follow(e) {
+            const link = e.isTrusted && e.button < 2 && e.target.closest && e.target.closest('a[href],area[href]');
+            if (!link || link.getAttribute('href')[0] === '#') return;
+            e.preventDefault();
+            post('KEY' + (link.href.baseVal ?? link.href));
+         }
+         document.addEventListener('click', follow, true);
+         document.addEventListener('auxclick', follow, true); // middle button
+      })();
+      """;
+   readonly string mClickKey = Guid.NewGuid ().ToString ("N");
+
    void ShowPreviewError (string message) {
       Preview.Visibility = Visibility.Collapsed;
       PreviewError.Text = message;
       PreviewError.Visibility = Visibility.Visible;
-   }
-
-   static void OpenExternal (string uri) {
-      if (Uri.TryCreate (uri, UriKind.Absolute, out var u) && (u.Scheme is "http" or "https" or "mailto"))
-         Process.Start (new ProcessStartInfo (u.AbsoluteUri) { UseShellExecute = true });
    }
    #endregion
 
@@ -226,8 +299,9 @@ public partial class MainWindow : Window {
       };
       if (dlg.ShowDialog (this) != true) return;
       try {
-         File.WriteAllText (dlg.FileName, MdnToHtml.ToPreviewHtml (Editor.Text, DocFolder, DocTitle));
-         SetStatus ("Exported " + dlg.FileName);
+         var missing = new List<string> ();
+         File.WriteAllText (dlg.FileName, MdnToHtml.ToPreviewHtml (Editor.Text, DocFolder, DocTitle, contents: true, missing: missing));
+         SetStatus ("Exported " + dlg.FileName + (missing.Count > 0 ? "  ·  Pictures not included: " + string.Join (", ", missing.Distinct ()) : ""));
       } catch (Exception ex) {
          MessageBox.Show (this, ex.Message, "Export failed", MessageBoxButton.OK, MessageBoxImage.Error);
       }
@@ -236,88 +310,126 @@ public partial class MainWindow : Window {
    async void ConvertFolder_Executed (object sender, ExecutedRoutedEventArgs e) {
       var dlg = new OpenFolderDialog { Title = "Choose the folder with your Markdown files", InitialDirectory = DocFolder ?? "" };
       if (dlg.ShowDialog (this) != true) return;
-      var folder = dlg.FolderName;
-      if (!Directory.EnumerateFiles (folder, "*.md", SearchOption.AllDirectories).Any ()) {
-         MessageBox.Show (this, "There are no .md files in this folder or its subfolders.", "Convert folder", MessageBoxButton.OK, MessageBoxImage.Information);
-         return;
-      }
-      if (Editor.IsModified && mFilePath is not null && mFilePath.StartsWith (folder, StringComparison.OrdinalIgnoreCase)
-          && MessageBox.Show (this, "Save your changes first so they are included?", "Convert folder", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
-         Save ();
+      await ConvertFolder (dlg.FolderName);
+   }
+
+   async Task ConvertFolder (string folder) {
+      if (Editor.IsModified && mFilePath is not null && mFilePath.StartsWith (folder.TrimEnd ('\\') + "\\", StringComparison.OrdinalIgnoreCase)
+          && Ask ("Save your changes first so they are included?", "Convert folder", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes
+          && !Save ()) return;
 
       IsEnabled = false;
       SetStatus ("Converting " + folder + " …");
       try {
          var conv = await Task.Run (() => new MdnToHtml (folder));
+         var problems = Shorten ("Could not be read or written:", conv.Errors)
+            + Shorten ("Links that lead nowhere:", [.. conv.Warnings.Select (w => $"{w.Page}: {w.Link} ({w.Reason})")]);
+         if (conv.HomePage is not { } home) {
+            SetStatus ("Nothing to convert in " + folder);
+            Ask ("There are no Markdown files (.md or .markdown) in this folder or its subfolders." + problems, "Convert folder", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+         }
          SetStatus ($"Converted {conv.ProcessedFiles.Count} file(s) into {Path.Combine (folder, "ZOut")}");
-         if (conv.HomePage is { } home && File.Exists (home) && MessageBox.Show (this, $"Converted {conv.ProcessedFiles.Count} file(s).\n\nOpen the website in your browser?",
-                "Convert folder", MessageBoxButton.YesNo, MessageBoxImage.Information) == MessageBoxResult.Yes)
-            Process.Start (new ProcessStartInfo (home) { UseShellExecute = true });
+         if (Ask ($"Converted {conv.ProcessedFiles.Count} file(s).{problems}\n\nOpen the website in your browser?", "Convert folder", MessageBoxButton.YesNo,
+                problems.Length > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information) == MessageBoxResult.Yes)
+            Launch (home, "");
       } catch (Exception ex) {
          SetStatus ("Conversion failed");
-         MessageBox.Show (this, ex.Message, "Convert folder failed", MessageBoxButton.OK, MessageBoxImage.Error);
+         ShowError (ex.Message, "Convert folder failed");
       } finally {
          IsEnabled = true;
+         if (Layout != "Preview") Editor.Focus (); // it can't take the focus back while the window is off
       }
    }
 
+   // The first few lines of a list for a message box; nothing when it is empty.
+   static string Shorten (string title, IReadOnlyList<string> lines) => lines.Count == 0 ? ""
+      : $"\n\n{title}\n" + string.Join ("\n", lines.Take (8).Select (l => "   " + l)) + (lines.Count > 8 ? $"\n   … and {lines.Count - 8} more" : "");
+
    void CheatSheet_Click (object sender, RoutedEventArgs e) {
       if (!ConfirmDiscard ()) return;
-      mFilePath = null;
       SetText (CheatSheet);
-      Editor.IsModified = false;
-      UpdateTitle ();
       SetStatus ("Markdown cheat sheet (not saved)");
    }
 
    void NewDocument () {
-      mFilePath = null;
       SetText ("");
       SetStatus ("New file");
    }
 
-   void LoadFile (string path) {
+   // When the file can't be read, the current text stays.
+   bool LoadFile (string path) {
       try {
-         var text = File.ReadAllText (path);
-         mFilePath = Path.GetFullPath (path);
-         SetText (text);
-         SetStatus (mFilePath);
-         mSettings.AddRecent (mFilePath);
-         RebuildRecentMenu ();
-      } catch (Exception ex) {
-         MessageBox.Show (this, ex.Message, "Could not open file", MessageBoxButton.OK, MessageBoxImage.Error);
-      }
-   }
-
-   bool Save () {
-      if (mFilePath is null) return SaveAs ();
-      try {
-         File.WriteAllText (mFilePath, Editor.Text);
-         Editor.IsModified = false;
-         UpdateTitle ();
-         SetStatus ("Saved " + mFilePath);
-         mSettings.AddRecent (mFilePath);
+         var file = NoteFile.Open (path);
+         SetText (file.Text, file);
+         SetStatus (file.Path);
+         mSettings.AddRecent (file.Path);
          RebuildRecentMenu ();
          return true;
       } catch (Exception ex) {
-         MessageBox.Show (this, ex.Message, "Save failed", MessageBoxButton.OK, MessageBoxImage.Error);
+         ShowError (ex.Message, "Could not open file");
          return false;
       }
    }
 
+   // A file that is known to be gone is made again: the message bar has said so, and this is the user's answer.
+   // If it has come back meanwhile, it is compared like any other.
+   bool Save () => mFile is null ? SaveAs () : Write (mFile, overwrite: mDiskState == DiskState.Missing && !File.Exists (mFile.Path));
+
+   // Writes the text to a file, which becomes the open one. False when it was not saved; the user then knows why.
+   bool Write (NoteFile file, bool overwrite) {
+      KeepDraft (); // see AutoSave
+      try {
+         var (state, saved) = file.Save (Editor.Text, overwrite);
+         for (int i = 0; i < 5 && state == DiskState.Busy; i++) { // sync tools and virus scanners hold a file for a moment
+            Thread.Sleep (100);
+            (state, saved) = file.Save (Editor.Text, overwrite);
+         }
+         if (state == DiskState.Busy) {
+            ShowError ($"Another program is using “{Path.GetFileName (file.Path)}”. Try again in a moment.", "Save failed");
+            return false;
+         }
+         if (state != DiskState.Same) {
+            SetStatus ("Not saved: choose what to do in the bar above the text");
+            OnDiskState (state, saved);
+            return !Editor.IsModified; // there was nothing of the user's to save, so the other version was loaded
+         }
+         SetSaved (saved, "Saved");
+         mSettings.AddRecent (saved.Path);
+         RebuildRecentMenu ();
+         return true;
+      } catch (Exception ex) {
+         ShowError (ex.Message, "Save failed");
+         return false;
+      }
+   }
+
+   void SetSaved (NoteFile saved, string how) {
+      bool switched = mFile is not null && saved.CodePage != mFile.CodePage;
+      bool renamed = mFile?.Path != saved.Path;
+      mFile = saved;
+      mDiskState = DiskState.Same;
+      Editor.IsModified = false;
+      DropDraft ();
+      UpdateTitle ();
+      UpdateMessageBar ();
+      SetStatus ((switched ? how + " as UTF-8, because the old text format of this file can't hold all of its characters" : how) + "  ·  " + saved.Path);
+      if (renamed) RenderPreview (keepPosition: true); // pictures and links start from the new folder
+   }
+
    bool SaveAs () {
       var dlg = new SaveFileDialog { Filter = MarkdownFilter, FileName = SuggestedFileName () + ".md", InitialDirectory = DocFolder ?? "" };
-      if (dlg.ShowDialog (this) != true) return false;
-      mFilePath = dlg.FileName;
-      return Save ();
+      return dlg.ShowDialog (this) == true && Write (NoteFile.New (dlg.FileName, mFile), overwrite: true); // the dialog has asked about replacing a file
    }
 
    // True when it's fine to replace the current text (nothing unsaved, or the user saved/discarded it).
    bool ConfirmDiscard () {
       if (!Editor.IsModified) return true;
-      var answer = MessageBox.Show (this, $"Save changes to {DocTitle}?", "MD2H Editor", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
+      bool changed = mDiskState == DiskState.Changed;
+      var answer = Ask (changed ? $"Another program changed “{DocTitle}” while you were editing it.\n\nSave your version as a copy next to it? If you choose No, your changes are lost." : $"Save changes to {DocTitle}?",
+         "MD2H Editor", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
       return answer switch {
-         MessageBoxResult.Yes => Save (),
+         MessageBoxResult.Yes => changed ? SaveMyVersion () : Save (),
          MessageBoxResult.No => true,
          _ => false
       };
@@ -354,31 +466,20 @@ public partial class MainWindow : Window {
    #endregion
 
    #region Formatting -----------------------------------------------
-   // Wraps the selection in Markdown markers, or inserts the markers with placeholder text selected.
    void Format_Executed (object sender, ExecutedRoutedEventArgs e) {
-      if (e.Command == LinkCommand) { InsertLink (); return; }
+      int start = Editor.SelectionStart, length = Editor.SelectionLength;
+      if (e.Command == LinkCommand) { Apply (MarkdownEditing.Link (Editor.Text, start, length)); return; }
       var (marker, placeholder) = e.Command == BoldCommand ? ("**", "bold text")
          : e.Command == ItalicCommand ? ("*", "italic text")
          : e.Command == StrikeCommand ? ("~~", "struck text") : ("`", "code");
-      int start = Editor.SelectionStart, length = Editor.SelectionLength;
-      var selected = Editor.SelectedText;
-      // Toggle off when the selection is already wrapped in these markers.
-      if (selected.Length >= 2 * marker.Length && selected.StartsWith (marker) && selected.EndsWith (marker)) {
-         Editor.Document.Replace (start, length, selected[marker.Length..^marker.Length]);
-         Editor.Select (start, length - 2 * marker.Length);
-         return;
-      }
-      var text = length > 0 ? selected : placeholder;
-      Editor.Document.Replace (start, length, marker + text + marker);
-      Editor.Select (start + marker.Length, text.Length);
-      Editor.Focus ();
+      if (MarkdownEditing.ToggleInline (Editor.Text, start, length, marker, placeholder) is { } edit) Apply (edit);
    }
 
-   void InsertLink () {
-      int start = Editor.SelectionStart, length = Editor.SelectionLength;
-      var text = length > 0 ? Editor.SelectedText : "link text";
-      Editor.Document.Replace (start, length, $"[{text}](https://)");
-      Editor.Select (start + text.Length + 3, "https://".Length); // select the URL to type over it
+   // Makes the change as one undo step.
+   void Apply (MarkdownEditing.TextEdit edit) {
+      Editor.Document.Replace (edit.Start, edit.Length, edit.Text);
+      Editor.Select (edit.SelectionStart, edit.SelectionLength);
+      Editor.TextArea.Caret.BringCaretToView ();
       Editor.Focus ();
    }
    #endregion
@@ -415,6 +516,7 @@ public partial class MainWindow : Window {
       mRenderTimer.Start ();
       mAutoSaveTimer.Stop ();
       mAutoSaveTimer.Start ();
+      if (DateTime.UtcNow - mDraftTime > TimeSpan.FromSeconds (10)) KeepDraft (); // someone who never stops typing also needs a safety copy
    }
 
    // Handled in the Preview* (tunnelling) events so a dropped .md file opens instead of being pasted as text.
@@ -442,7 +544,13 @@ public partial class MainWindow : Window {
 
    void Window_Closing (object? sender, System.ComponentModel.CancelEventArgs e) {
       AutoSave ();
-      if (!ConfirmDiscard ()) e.Cancel = true;
+      if (!mSessionEnding || !KeepDraft ()) {
+         if (!ConfirmDiscard ()) { e.Cancel = true; return; }
+         Editor.IsModified = false; // the window still loses the focus, and that must not save or keep what was discarded
+         DropDraft ();
+      }
+      mDraft?.Dispose ();
+      foreach (var draft in mFoundDrafts) draft.Dispose (); // offered again at the next start
    }
 
    static string? DroppedMarkdown (DragEventArgs e) =>
@@ -451,7 +559,12 @@ public partial class MainWindow : Window {
    #endregion
 
    #region Helpers --------------------------------------------------
-   void SetText (string text) {
+   // Every way to another note ends here: file null for a new one. What belonged to the old note is reset with it.
+   void SetText (string text, NoteFile? file = null) {
+      mFile = file;
+      mDiskState = DiskState.Same;
+      DropDraft ();
+      UpdateMessageBar ();
       mLoading = true;
       Editor.Document.Text = text;
       Editor.Document.UndoStack.ClearAll ();
@@ -509,8 +622,12 @@ public partial class MainWindow : Window {
       > A block quote.
       > > Quotes can nest.
 
+      > [!NOTE]
+      > A box that stands out. Also TIP, IMPORTANT, WARNING and CAUTION.
+
       ```cs
-      // Fenced code with a language is highlighted (cs, js, ts, html, css).
+      // Fenced code gets colours when you name the language: cs, js, ts, html, xml, css,
+      // json, yaml, sql, powershell, bash, python or diff.
       Console.WriteLine ("Hello");
       ```
 
@@ -522,16 +639,30 @@ public partial class MainWindow : Window {
       | a    |   b    |     c |
 
       Use \* or \_ to type a literal star or underscore.
+
+      ## Page settings
+      Lines like these at the very top of a file are not shown. They set the title, description and language of the web page.
+
+      ```yaml
+      ---
+      title: My page
+      description: One sentence for search engines
+      lang: en
+      ---
+      ```
       """;
    #endregion
 
    #region Private fields -------------------------------------------
    readonly EditorSettings mSettings = EditorSettings.Load ();
    readonly DispatcherTimer mRenderTimer;
-   string? mFilePath;       // null for a new, unsaved document
+   readonly DispatcherTimer mDiskTimer;   // looks for changes made by other programs
+   readonly PreviewPictures mPictures = new ();
+   NoteFile? mFile;         // null for a new, unsaved document
+   string? mFilePath => mFile?.Path;
    bool mLoading;           // true while SetText replaces the text, so that doesn't trigger a second render
    bool mPreviewReady;
-   bool mInternalNavigation;
+   int mRenderCount;
    bool mSyncBusy, mSyncPending;
    double mRestoreScrollY;
    #endregion

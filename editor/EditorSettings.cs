@@ -26,7 +26,7 @@ sealed class EditorSettings {
    const int MaxRecent = 10;
    const int CurrentVersion = 1;
 
-   static string FilePath => Path.Combine (Environment.GetFolderPath (Environment.SpecialFolder.LocalApplicationData), "Md2h", "editor-settings.json");
+   static string FilePath => Path.Combine (AppData.Folder, "editor-settings.json");
 
    public static EditorSettings Load () {
       try {

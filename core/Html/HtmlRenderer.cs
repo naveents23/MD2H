@@ -1,19 +1,21 @@
+using System.Net;
+using System.Text.RegularExpressions;
 using Md2h.Markdown;
 
 namespace Md2h.Html;
 
 /// <summary>Options for <see cref="HtmlRenderer"/>.</summary>
 public sealed class RenderOptions {
-   /// <summary>Rewrites an image path from the Markdown into the &lt;img src&gt; used in the page.</summary>
+   /// <summary>Rewrites an image path into the &lt;img src&gt; used in the page. Also gets pictures, video and sound written as raw HTML.</summary>
    public Func<string, string>? ImageUrl { get; init; }
-   /// <summary>Rewrites a link target from the Markdown into the &lt;a href&gt; used in the page.</summary>
+   /// <summary>Rewrites a link target into the &lt;a href&gt; used in the page. Also gets links written as raw HTML.</summary>
    public Func<string, string>? LinkUrl { get; init; }
    /// <summary>Adds data-line="N" (zero-based source line) to blocks, so a preview can scroll to match an editor.</summary>
    public bool SourceLines { get; init; }
 }
 
 /// <summary>Renders a parsed <see cref="MarkdownDocument"/> to an HTML fragment (the content of &lt;main&gt;).</summary>
-public sealed class HtmlRenderer {
+public sealed partial class HtmlRenderer {
    #region Public API -----------------------------------------------
    public static string Render (string markdown, RenderOptions? options = null) =>
       Render (MarkdownDocument.Parse (markdown), options);
@@ -25,7 +27,7 @@ public sealed class HtmlRenderer {
    public static RenderResult RenderDocument (MarkdownDocument document, RenderOptions? options = null) {
       var r = new HtmlRenderer (options ?? new RenderOptions ());
       r.Blocks (document.Children, tight: false);
-      return new RenderResult (r.mSb.ToString (), r.mHeadings);
+      return new RenderResult (r.mSb.ToString (), r.mHeadings) { HasH1 = r.mHasH1 };
    }
 
    HtmlRenderer (RenderOptions options) => mOptions = options;
@@ -42,6 +44,7 @@ public sealed class HtmlRenderer {
             var text = PlainText (h.Inlines);
             var id = UniqueId (Slug (text));
             mHeadings.Add (new HeadingInfo (h.Level, id, text));
+            mHasH1 |= h.Level == 1;
             mSb.Append ($"<h{h.Level} id=\"{id}\"{LineAttr (h)}>");
             Inlines (h.Inlines);
             mSb.Append ($"</h{h.Level}>\n");
@@ -53,13 +56,20 @@ public sealed class HtmlRenderer {
             break;
 
          case ParagraphBlock p:
-            mSb.Append ($"<p{LineAttr (p)}>");
+            mSb.Append ($"<p{LineAttr (p)}>").Append (mCheckbox);
+            mCheckbox = "";
             Inlines (p.Inlines);
             mSb.Append ("</p>\n");
             break;
 
          case CodeBlock c:
             Code (c);
+            break;
+
+         case QuoteBlock { Alert: { } alert } q:
+            mSb.Append ($"<div class=\"alert alert-{alert}\"{LineAttr (q)}>\n<p class=\"alert-title\">{char.ToUpperInvariant (alert[0])}{alert[1..]}</p>\n");
+            Blocks (q.Children, tight: false);
+            mSb.Append ("</div>\n");
             break;
 
          case QuoteBlock q:
@@ -81,7 +91,7 @@ public sealed class HtmlRenderer {
             break;
 
          case HtmlBlock html:
-            mSb.Append (html.Html).Append ('\n');
+            mSb.Append (RawHtml (html.Html)).Append ('\n');
             break;
       }
    }
@@ -97,11 +107,11 @@ public sealed class HtmlRenderer {
    // Uses the built-in highlighters for known languages; anything else is shown as plain, escaped text.
    static string Highlight (string code, string? lang) => lang switch {
       "cs" or "csharp" or "c#" => new CSharpHighLight ().Highlight (code),
-      "ts" or "typescript" or "ng" or "angular" or "ang" => new AngularTypeScriptHighlighter ().Highlight (code),
-      "js" or "javascript" or "jsx" or "mjs" => new JavaScriptHighLight ().Highlight (code),
-      "html" or "htm" or "xhtml" => new HtmlHighLight ().Highlight (code),
+      "ts" or "typescript" or "tsx" or "ng" or "angular" or "ang" => new AngularTypeScriptHighlighter ().Highlight (code),
+      "js" or "javascript" or "jsx" or "mjs" or "cjs" => new JavaScriptHighLight ().Highlight (code),
+      "html" or "htm" or "xhtml" or "xml" or "xaml" or "svg" or "csproj" or "cshtml" => new HtmlHighLight ().Highlight (code),
       "css" => new CssHighLight ().Highlight (code),
-      _ => Escape (code)
+      _ => TableHighLight.Highlight (code, lang) ?? Escape (code)
    };
 
    void List (ListBlock l) {
@@ -111,7 +121,11 @@ public sealed class HtmlRenderer {
       mSb.Append ($"<{tag}{start}{cls}{LineAttr (l)}>\n");
       foreach (var item in l.Items) {
          mSb.Append (item.Checked is null ? $"<li{LineAttr (item)}>" : $"<li class=\"task-item\"{LineAttr (item)}>");
-         if (item.Checked is { } done) mSb.Append (done ? "<input type=\"checkbox\" disabled checked> " : "<input type=\"checkbox\" disabled> ");
+         if (item.Checked is { } done) {
+            var checkbox = done ? "<input type=\"checkbox\" disabled checked> " : "<input type=\"checkbox\" disabled> ";
+            if (!l.Tight && item.Children is [ParagraphBlock, ..]) mCheckbox = checkbox; // goes inside the <p>, on the same line as the text
+            else mSb.Append (checkbox);
+         }
          if (!l.Tight && item.Children.Count > 0) mSb.Append ('\n');
          Blocks (item.Children, l.Tight);
          if (l.Tight && mSb.Length > 0 && mSb[^1] == '\n') mSb.Length--; // keep "<li>text</li>" on one line
@@ -121,7 +135,8 @@ public sealed class HtmlRenderer {
    }
 
    void Table (TableBlock t) {
-      mSb.Append ($"<table{LineAttr (t)}>\n<thead>\n<tr>\n");
+      // The wrapper scrolls sideways when the table is too wide; tabindex lets the arrow keys do that too.
+      mSb.Append ($"<div class=\"table-wrap\" tabindex=\"0\">\n<table{LineAttr (t)}>\n<thead>\n<tr>\n");
       for (int i = 0; i < t.Header.Count; i++) Cell ("th", t.Header[i], t.Aligns[i]);
       mSb.Append ("</tr>\n</thead>\n");
       if (t.Rows.Count > 0) {
@@ -133,7 +148,7 @@ public sealed class HtmlRenderer {
          }
          mSb.Append ("</tbody>\n");
       }
-      mSb.Append ("</table>\n");
+      mSb.Append ("</table>\n</div>\n");
 
       void Cell (string tag, List<Inline> content, TableAlign align) {
          var style = align switch {
@@ -169,7 +184,7 @@ public sealed class HtmlRenderer {
                mSb.Append ($"<img src=\"{Escape (src)}\" alt=\"{Escape (PlainText (img.Alt))}\"{TitleAttr (img.Title)}>");
                break;
             case LineBreakInline br: mSb.Append (br.Hard ? "<br>\n" : "\n"); break;
-            case HtmlInline html: mSb.Append (html.Html); break;
+            case HtmlInline html: mSb.Append (RawHtml (html.Html)); break;
          }
       }
    }
@@ -186,11 +201,46 @@ public sealed class HtmlRenderer {
             LinkInline l => PlainText (l.Children),
             ImageInline img => PlainText (img.Alt),
             LineBreakInline => " ",
+            HtmlInline { Html: ['&', ..] } entity => WebUtility.HtmlDecode (entity.Html),
             _ => ""
          });
       }
       return sb.ToString ();
    }
+   #endregion
+
+   #region Raw HTML -------------------------------------------------
+   // Sends the image and link addresses in raw HTML through the same functions as those written in Markdown.
+   // Everything else stays exactly as it was written.
+   string RawHtml (string html) => TagRx ().Replace (html, tag => {
+      var name = tag.Groups[1].Value.ToLowerInvariant (); // empty for a comment, script, style, pre or textarea
+      mHasH1 |= name == "h1";
+      return name switch {
+         "img" or "source" or "video" or "audio" => Rewrite (tag.Value, mOptions.ImageUrl, "src", "srcset", "poster"),
+         "a" => Rewrite (tag.Value, mOptions.LinkUrl, "href"),
+         _ => tag.Value
+      };
+   });
+
+   static string Rewrite (string tag, Func<string, string>? url, params string[] attributes) =>
+      url is null ? tag : AttributeRx ().Replace (tag, attr => {
+         var name = attr.Groups[1].Value;
+         if (!attributes.Contains (name, StringComparer.OrdinalIgnoreCase)) return attr.Value;
+         var value = attr.Groups[2].Value;
+         var old = WebUtility.HtmlDecode (value[0] is '"' or '\'' ? value[1..^1] : value);
+         var now = name.Equals ("srcset", StringComparison.OrdinalIgnoreCase) ? SrcsetRx ().Replace (old, m => url (m.Value)) : url (old);
+         return now == old ? attr.Value : $"{name}=\"{Escape (now)}\"";
+      });
+
+   // A start tag with its attributes. Comments and the content of script, style, pre and textarea are matched whole, to skip them.
+   [GeneratedRegex (@"<!--[\s\S]*?(?:-->|\z)|<(?:script|style|pre|textarea)(?=[\s/>])[\s\S]*?(?:</(?:script|style|pre|textarea)|\z)" +
+      @"|<(?>([a-z][\w-]*)(?:[^<>""']+|""[^""]*""|'[^']*')*)>", RegexOptions.IgnoreCase)]
+   private static partial Regex TagRx ();
+   [GeneratedRegex (@"(?<=[\s""'/])([^\s=<>""'/]+)\s*=\s*(""[^""]*""|'[^']*'|[^\s""'<>]+)|""[^""]*""|'[^']*'")]
+   private static partial Regex AttributeRx ();
+   // The addresses in "logo.png, large.png 2x": what comes first, or first after a comma.
+   [GeneratedRegex (@"[^\s,](?<=(?:^|,)\s*.)(?:\S*[^\s,])?")]
+   private static partial Regex SrcsetRx ();
    #endregion
 
    #region Helpers --------------------------------------------------
@@ -209,8 +259,11 @@ public sealed class HtmlRenderer {
    }
 
    string UniqueId (string slug) {
-      var id = slug;
-      for (int n = 1; !mIds.Add (id); n++) id = $"{slug}-{n}";
+      if (mIds.TryAdd (slug, 0)) return slug;
+      int n = mIds[slug]; // continue counting where the last heading with this text stopped
+      string id;
+      do id = $"{slug}-{++n}"; while (!mIds.TryAdd (id, 0));
+      mIds[slug] = n;
       return id;
    }
 
@@ -219,8 +272,10 @@ public sealed class HtmlRenderer {
 
    readonly RenderOptions mOptions;
    readonly StringBuilder mSb = new ();
-   readonly HashSet<string> mIds = [];
+   readonly Dictionary<string, int> mIds = [];   // every id in use, with the last number added to it
    readonly List<HeadingInfo> mHeadings = [];
+   bool mHasH1;
+   string mCheckbox = "";                        // task list checkbox waiting for its paragraph to start
    #endregion
 }
 
@@ -228,4 +283,7 @@ public sealed class HtmlRenderer {
 public sealed record HeadingInfo (int Level, string Id, string Text);
 
 /// <summary>Rendered HTML plus the document's headings.</summary>
-public sealed record RenderResult (string Html, IReadOnlyList<HeadingInfo> Headings);
+public sealed record RenderResult (string Html, IReadOnlyList<HeadingInfo> Headings) {
+   /// <summary>True when the page has a level 1 heading, written as Markdown or as a raw &lt;h1&gt; tag.</summary>
+   public bool HasH1 { get; init; } = Headings.Any (h => h.Level == 1);
+}
