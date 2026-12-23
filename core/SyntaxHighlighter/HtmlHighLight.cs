@@ -1,8 +1,6 @@
-// HTML Syntax Highlighter ? HTML spans with CSS classes per token
-// - Tokenizes: comments, tags, attributes, strings (single/double quotes),
-//   entity references, text content, and special characters.
-// - Classifies tokens as: comment (cm), tag (pun), attribute name (kw), string (str),
-//   entity (num), or plain text (pln).
+// HTML and XML Syntax Highlighter: HTML spans with CSS classes per token
+// - Colours comments (cm), tag names (kw), attribute names (type), attribute values (str) and entities (num).
+// - <script> and <style> contents are coloured as JavaScript and CSS.
 // - Preserves original whitespace and layout.
 // - Safe HTML output via HtmlEncode.
 // Note: This is a pragmatic tokenizer, not a full HTML parser; it covers common cases well.
@@ -10,94 +8,40 @@
 using System.Text.RegularExpressions;
 
 namespace Md2h {
-   public class HtmlHighLight {
-      #region Public API: Highlighter -----------------------------------------------------------
+   public partial class HtmlHighLight {
       /// <summary>
-      /// Converts an HTML source string to HTML with per-token <span class="{EToken}"> wrappers.
+      /// Converts an HTML or XML source string to HTML with per-token <span class="{EToken}"> wrappers.
       /// </summary>
-      /// <param name="text">HTML source code to highlight. May be multi-line.</param>
+      /// <param name="text">Source code to highlight. May be multi-line.</param>
       /// <returns>HTML string with tokens wrapped and all text HTML-encoded.</returns>
-      /// <remarks>
-      /// Algorithm (linear scan over regex matches):
-      /// 1) Run the tokenizer regex to find tokens in order.
-      /// 2) Append untouched (encoded) text between tokens to preserve whitespace/layout.
-      /// 3) For each token:
-      ///    - Determine its category (comment, tag, attribute, string, entity, text).
-      /// 4) Wrap token text in a span with the category as CSS class and append.
-      /// 5) Append any trailing text after the last token.
-      /// </remarks>
       public string Highlight (string text) {
          if (text == null) return string.Empty;
 
          var sb = new StringBuilder (text.Length * 2);
          int last = 0;
-
-         // Iterate over all tokens found by the tokenizer.
-         foreach (Match m in Tokenizer.Matches (text)) {
-            // Preserve any text between the previous token and this one (spaces, newlines).
-            if (m.Index > last)
-               sb.Append (UtilsSynHL.HtmlEncode (text.Substring (last, m.Index - last)));
-
-            string token = m.Value;
-            string cls;
-
-            // Classification by named capture groups:
-            // cm: HTML comments <!-- ... -->
-            // tag: opening/closing/self-closing tags <...>
-            // attr: attribute names
-            // str: string literals "..." or '...'
-            // ent: entity references &...;
-            // num: numeric references &#...;
-            if (m.Groups["cm"].Success) cls = nameof (EToken.cm);
-            else if (m.Groups["tag"].Success) cls = nameof (EToken.pun);
-            else if (m.Groups["attr"].Success) cls = nameof (EToken.kw);
-            else if (m.Groups["str"].Success) cls = nameof (EToken.str);
-            else if (m.Groups["ent"].Success) cls = nameof (EToken.num);
-            else if (m.Groups["num"].Success) cls = nameof (EToken.num);
-            else cls = nameof (EToken.pln);
-
-            // Wrap and append the token.
-            sb.Append (UtilsSynHL.Wrap (token, Enum.Parse<EToken> (cls)));
-
-            // Update the cursor to the end of the current token.
+         foreach (Match m in EmbeddedRx ().Matches (text)) {
+            if (!m.Groups[1].Success) continue; // a comment
+            sb.Append (UtilsSynHL.WrapGroups (TokenRx (), text[last..m.Index]));
+            bool style = m.Groups[1].Value == "style";
+            sb.Append (style ? new CssHighLight ().Highlight (m.Value) : new JavaScriptHighLight ().Highlight (m.Value));
             last = m.Index + m.Length;
          }
-
-         // Append any trailing text after the final token.
-         if (last < text.Length)
-            sb.Append (UtilsSynHL.HtmlEncode (text.Substring (last)));
-
-         return sb.ToString ();
+         return sb.Append (UtilsSynHL.WrapGroups (TokenRx (), text[last..])).ToString ();
       }
-      #endregion
 
-      #region Tokenization: Regex and groups ----------------------------------------------------
-      // Tokenizer definition:
-      // - cm: HTML comments <!-- ... -->
-      // - tag: opening/closing/self-closing tags <tagname ...>
-      // - attr: attribute names (word characters before = or space/> in tag context)
-      // - str: string literals "..." or '...' (typically attribute values)
-      // - ent: HTML entity references &name;
-      // - num: numeric entity references &#123; or &#xABC;
-      //
-      // Notes:
-      // - RegexOptions.Compiled improves performance for repeated use.
-      // - [\s\S]*? is used for non-greedy comment capture.
-      // - Tag matching is pragmatic to handle various HTML structures.
-      private static readonly Regex Tokenizer = new Regex (
-          // HTML comment
-          @"(?<cm><!--[\s\S]*?-->)" +
-          // Tag: <...> (opening, closing, or self-closing)
-          @"|(?<tag></?[a-zA-Z][a-zA-Z0-9\-]*(?:\s+[^>]*)?>)" +
-          // Attribute name (word followed by = within a tag context)
-          @"|(?<attr>\b[a-zA-Z\-][a-zA-Z0-9\-]*(?=\s*=))" +
-          // String: "..." or '...'
-          @"|(?<str>""[^""]*""|'[^']*')" +
-          // HTML entity: &name;
-          @"|(?<ent>&[a-zA-Z][a-zA-Z0-9]*;)" +
-          // Numeric entity: &#123; or &#xABC;
-          @"|(?<num>&#[0-9]+;|&#[xX][0-9a-fA-F]+;)",
-          RegexOptions.Compiled);
-      #endregion
+      // What stands between <script> and </script>, or <style> and </style>; comments are matched to skip them. Small letters only: <Style> in XAML is no CSS.
+      [GeneratedRegex (@"<!--[\s\S]*?(?:-->|\z)|(?<=<(script|style)\b[^<>]*(?<!/)>)[\s\S]*?(?=</\1>)")]
+      private static partial Regex EmbeddedRx ();
+
+      [GeneratedRegex (
+         @"(?<cm><!--[\s\S]*?(?:-->|\z))" +
+         // CDATA is plain text
+         @"|<!\[CDATA\[[\s\S]*?(?:\]\]>|\z)" +
+         // Entity: &name; &#123; or &#xABC;
+         @"|(?<num>&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);)" +
+         // Tag, <?xml ...?> or <!DOCTYPE ...>: its name, then attribute values (also without quotes) and attribute names.
+         // Other characters are skipped; an unclosed quote ends it.
+         @"|<[/?!]?(?<kw>[a-zA-Z_][\w:.-]*)(?:\s+|(?<str>""[^""]*""|'[^']*'|(?<==)[^\s""'<>]+)|(?<type>[^\s""'<>=/?]+)|[=/?])*")]
+      private static partial Regex TokenRx ();
    }
 }

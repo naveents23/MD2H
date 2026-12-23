@@ -20,6 +20,17 @@ public abstract class ContainerBlock : Block {
 public sealed class MarkdownDocument : ContainerBlock {
    /// <summary>Parses Markdown text into a document tree.</summary>
    public static MarkdownDocument Parse (string text) => BlockParser.Parse (text);
+
+   /// <summary>
+   /// How many lines the front matter at the top of the file takes, both "---" lines included; 0 when there is none.
+   /// </summary>
+   public static int FrontMatterLength (IReadOnlyList<string> lines) => BlockParser.FrontMatterLength (lines);
+
+   /// <summary>
+   /// The "key: value" lines between two "---" at the very top of the file (title, description, lang, ...), with
+   /// quotes around values removed. Empty when there are none. They are not part of <see cref="ContainerBlock.Children"/>.
+   /// </summary>
+   public Dictionary<string, string> FrontMatter { get; } = new (StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed class HeadingBlock : Block {
@@ -32,11 +43,14 @@ public sealed class ParagraphBlock : Block {
 }
 
 public sealed class CodeBlock : Block {
-   public string? Language { get; init; }                // from the fence info string, e.g. ```cs
+   public string? Language { get; init; }                // first word of the fence info string, e.g. ```cs {1,2}
    public required string Code { get; init; }
 }
 
-public sealed class QuoteBlock : ContainerBlock { }
+public sealed class QuoteBlock : ContainerBlock {
+   /// <summary>"note", "tip", "important", "warning" or "caution" for a GitHub alert ("> [!NOTE]"); null for a plain quote.</summary>
+   public string? Alert { get; init; }
+}
 
 public sealed class ListBlock : Block {
    public required bool Ordered { get; init; }
@@ -61,7 +75,7 @@ public sealed class TableBlock : Block {
 
 public sealed class ThematicBreakBlock : Block { }
 
-/// <summary>Raw HTML written directly in the Markdown; passed through unchanged.</summary>
+/// <summary>Raw HTML written directly in the Markdown; only its image and link addresses may be rewritten.</summary>
 public sealed class HtmlBlock : Block {
    public required string Html { get; init; }
 }
@@ -72,7 +86,7 @@ public sealed class HtmlBlock : Block {
 public abstract class Inline { }
 
 public sealed class TextInline (string text) : Inline {
-   public string Text { get; set; } = text;
+   public string Text { get; } = text;
 }
 
 public sealed class CodeInline (string code) : Inline {
@@ -108,7 +122,7 @@ public sealed class LineBreakInline (bool hard) : Inline {
    public bool Hard { get; } = hard;
 }
 
-/// <summary>Raw inline HTML tag or entity (e.g. &lt;kbd&gt;, &amp;copy;); passed through unchanged.</summary>
+/// <summary>Raw inline HTML tag or entity (e.g. &lt;kbd&gt;, &amp;copy;); only image and link addresses may be rewritten.</summary>
 public sealed class HtmlInline (string html) : Inline {
    public string Html { get; } = html;
 }

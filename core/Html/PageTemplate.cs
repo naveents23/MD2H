@@ -1,3 +1,4 @@
+using Md2h.Markdown;
 using Md2h.Site;
 
 namespace Md2h.Html;
@@ -15,36 +16,36 @@ public static class PageTemplate {
       var sb = new StringBuilder ();
       sb.Append ($"""
          <!DOCTYPE html>
-         <html lang="en" data-root="{root}">
+         <html lang="{E (Lang (page.Document, site.Home?.Document))}" data-root="{root}">
          <head>
-         <meta charset="UTF-8">
-         <meta name="viewport" content="width=device-width, initial-scale=1">
-         <meta name="generator" content="md2h">
-         <title>{E (title)}</title>
+         {HeadTags (title, page.Document)}
          <script>{ThemeBootScript}</script>
          <link rel="stylesheet" href="{root}{SiteBuilder.AssetFolderName}/style.css">
          </head>
          <body>
-         <a class="skip-link" href="#content">Skip to content</a>
+         <a class="skip-link" href="#md2h-content">Skip to content</a>
          <header class="topbar">
-         <button class="icon-btn menu-btn" type="button" aria-label="Show pages" aria-controls="sidebar" aria-expanded="false">{MenuIcon}</button>
+         <button class="icon-btn menu-btn" type="button" aria-label="Show pages" aria-controls="md2h-sidebar" aria-expanded="false">{MenuIcon}</button>
          <a class="site-title" href="{root}index.html">{E (site.Name)}</a>
          <div class="search" role="search">
-         {SearchIcon}<input id="search" type="search" placeholder="Search" aria-label="Search pages" autocomplete="off" spellcheck="false">
+         {SearchIcon}<input id="md2h-search" type="search" placeholder="Search" aria-label="Search pages" autocomplete="off" spellcheck="false"
+          role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="md2h-search-list" data-index="{root}{SiteBuilder.AssetFolderName}/search-index.js">
          <kbd class="search-key">/</kbd>
-         <div class="search-results" role="listbox" hidden></div>
+         <div class="search-results" hidden><div id="md2h-search-list" role="listbox" aria-label="Pages"></div><div class="search-note"></div></div>
+         <div class="visually-hidden" role="status"></div>
          </div>
          <button class="icon-btn theme-btn" type="button" aria-label="Switch between light and dark">{ThemeIcon}</button>
          </header>
          <div class="layout">
-         <aside class="sidebar" id="sidebar">
+         <aside class="sidebar" id="md2h-sidebar">
          {Nav (site, page)}
          </aside>
-         <main class="content" id="content">
-         <article class="markdown-body">
+         <main class="content" id="md2h-content">
+         {InlineToc (rendered.Headings)}<article class="markdown-body">
 
          """);
-      if (page.IsHome && !rendered.Headings.Any (h => h.Level == 1)) sb.Append ($"<h1>{E (site.Name)}</h1>\n");
+      if (page.IsHome && !rendered.HasH1) sb.Append ($"<h1>{E (site.Name)}</h1>\n");
+      else sb.Append (OwnHeading (page.Document, rendered));
       sb.Append (rendered.Html);
       sb.Append ("</article>\n");
       if (page.IsHome) sb.Append (PageIndex (site, page));
@@ -55,7 +56,6 @@ public static class PageTemplate {
          </main>
          {Toc (rendered.Headings)}
          </div>
-         <script src="{root}{SiteBuilder.AssetFolderName}/search-index.js" defer></script>
          <script src="{root}{SiteBuilder.AssetFolderName}/md2h.js" defer></script>
          </body>
          </html>
@@ -124,14 +124,23 @@ public static class PageTemplate {
       return sb.ToString ();
    }
 
-   // "On this page": level 2 and 3 headings, shown when there are at least two.
-   static string Toc (IReadOnlyList<HeadingInfo> headings) {
+   // "On this page" beside the content.
+   static string Toc (IReadOnlyList<HeadingInfo> headings) => TocList (headings) is { } list
+      ? $"<aside class=\"toc\">\n<nav aria-label=\"On this page\">\n<div class=\"toc-title\">On this page</div>\n{list}</nav>\n</aside>"
+      : "<aside class=\"toc\" aria-hidden=\"true\"></aside>";
+
+   // The same list, folded up above the content. The stylesheet shows it only where there is no room for the one beside it.
+   static string InlineToc (IReadOnlyList<HeadingInfo> headings) => TocList (headings) is { } list
+      ? $"<details class=\"toc-inline\">\n<summary>On this page</summary>\n<nav aria-label=\"On this page\">\n{list}</nav>\n</details>\n"
+      : "";
+
+   // Level 2 and 3 headings, or null when there are fewer than two.
+   static string? TocList (IReadOnlyList<HeadingInfo> headings) {
       var items = headings.Where (h => h.Level is 2 or 3).ToList ();
-      if (items.Count < 2) return "<aside class=\"toc\" aria-hidden=\"true\"></aside>";
-      var sb = new StringBuilder ("<aside class=\"toc\">\n<nav aria-label=\"On this page\">\n<div class=\"toc-title\">On this page</div>\n<ul>\n");
+      if (items.Count < 2) return null;
+      var sb = new StringBuilder ("<ul>\n");
       foreach (var h in items) sb.Append ($"<li class=\"toc-{h.Level}\"><a href=\"#{E (h.Id)}\">{E (h.Text)}</a></li>\n");
-      sb.Append ("</ul>\n</nav>\n</aside>");
-      return sb.ToString ();
+      return sb.Append ("</ul>\n").ToString ();
    }
    #endregion
 
@@ -141,24 +150,22 @@ public static class PageTemplate {
    /// and "Export as HTML page".
    /// </summary>
    /// <param name="theme">"light" or "dark" to force a theme; null to follow the system setting.</param>
-   public static string Standalone (string title, string contentHtml, string? theme = null) {
+   /// <param name="contents">Adds an "On this page" list above the content.</param>
+   public static string Standalone (string title, MarkdownDocument document, RenderResult rendered, string? theme = null, bool contents = false) {
       var themeAttr = theme is null ? "" : $" data-theme=\"{E (theme)}\"";
       return $"""
          <!DOCTYPE html>
-         <html lang="en"{themeAttr}>
+         <html lang="{E (Lang (document))}"{themeAttr}>
          <head>
-         <meta charset="UTF-8">
-         <meta name="viewport" content="width=device-width, initial-scale=1">
-         <meta name="generator" content="md2h">
-         <title>{E (title)}</title>
+         {HeadTags (title, document)}
          <style>
          {Css.Build ()}
          </style>
          </head>
          <body class="standalone">
-         <main class="content" id="content">
-         <article class="markdown-body">
-         {contentHtml}</article>
+         <main class="content" id="md2h-content">
+         {(contents ? InlineToc (rendered.Headings) : "")}<article class="markdown-body">
+         {OwnHeading (document, rendered)}{rendered.Html}</article>
          </main>
          <script>
          {JS.Build ()}
@@ -173,12 +180,36 @@ public static class PageTemplate {
    #region Helpers --------------------------------------------------
    static string E (string s) => HtmlRenderer.Escape (s);
 
+   /// <summary>The tag that marks a page as made by md2h.</summary>
+   internal const string Generator = "<meta name=\"generator\" content=\"md2h\">";
+
+   static string HeadTags (string title, MarkdownDocument document) {
+      var description = document.FrontMatter.GetValueOrDefault ("description");
+      return $"""
+         <meta charset="UTF-8">
+         <meta name="viewport" content="width=device-width, initial-scale=1">
+         {Generator}
+         <title>{E (title)}</title>
+         <link rel="icon" href="{PageIcon}">
+         """ + (string.IsNullOrWhiteSpace (description) ? "" : $"\n<meta name=\"description\" content=\"{E (description)}\">");
+   }
+
+   // A page with a "title:" at the top of the file and no # heading would otherwise not show what it is called.
+   static string OwnHeading (MarkdownDocument document, RenderResult rendered) =>
+      !rendered.HasH1 && document.FrontMatter.GetValueOrDefault ("title") is { } title && !string.IsNullOrWhiteSpace (title) ? $"<h1>{E (title)}</h1>\n" : "";
+
+   // "lang:" at the top of the page, or else of the home page. Screen readers choose the voice by it, browsers the spelling.
+   static string Lang (params MarkdownDocument?[] documents) =>
+      documents.Select (d => d?.FrontMatter.GetValueOrDefault ("lang")).FirstOrDefault (l => !string.IsNullOrWhiteSpace (l)) ?? "en";
+
    // Each path segment is percent-encoded, so file names with spaces or '#' still link correctly.
    static string Href (string rel) => string.Join ('/', rel.Split ('/').Select (Uri.EscapeDataString));
 
    // Applies a saved light/dark choice before the page draws, so it doesn't flash the other theme.
    const string ThemeBootScript = "try{var t=localStorage.getItem('md2h-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}";
 
+   // Icon for the browser tab: a white "M" on blue.
+   const string PageIcon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230969da'/%3E%3Cpath d='M8 23V10l8 8 8-8v13' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E";
    const string MenuIcon = """<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>""";
    const string SearchIcon = """<svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>""";
    const string ThemeIcon = """<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>""";

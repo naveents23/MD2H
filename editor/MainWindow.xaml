@@ -7,7 +7,7 @@
         Title="MD2H Editor" Height="820" Width="1320" MinWidth="640" MinHeight="420"
         WindowStartupLocation="CenterScreen" AllowDrop="True" FontFamily="Segoe UI"
         PreviewDragOver="Window_PreviewDragOver" PreviewDrop="Window_PreviewDrop" Closing="Window_Closing"
-        Deactivated="Window_Deactivated">
+        Activated="Window_Activated" Deactivated="Window_Deactivated">
 
    <Window.CommandBindings>
       <CommandBinding Command="New" Executed="New_Executed" />
@@ -15,8 +15,10 @@
       <CommandBinding Command="Save" Executed="Save_Executed" />
       <CommandBinding Command="SaveAs" Executed="SaveAs_Executed" />
       <CommandBinding Command="local:MainWindow.ExportHtmlCommand" Executed="ExportHtml_Executed" />
+      <CommandBinding Command="local:MainWindow.SavePdfCommand" Executed="SavePdf_Executed" />
       <CommandBinding Command="local:MainWindow.ConvertFolderCommand" Executed="ConvertFolder_Executed" />
       <CommandBinding Command="local:MainWindow.TodayNoteCommand" Executed="TodayNote_Executed" />
+      <CommandBinding Command="Replace" Executed="Replace_Executed" CanExecute="EditorVisible_CanExecute" />
       <CommandBinding Command="local:MainWindow.BoldCommand" Executed="Format_Executed" CanExecute="EditorVisible_CanExecute" />
       <CommandBinding Command="local:MainWindow.ItalicCommand" Executed="Format_Executed" CanExecute="EditorVisible_CanExecute" />
       <CommandBinding Command="local:MainWindow.StrikeCommand" Executed="Format_Executed" CanExecute="EditorVisible_CanExecute" />
@@ -55,6 +57,7 @@
       <!-- Flat toolbar buttons. Not focusable, so the caret stays in the editor after a click. -->
       <Style x:Key="ToolButton" TargetType="Button">
          <Setter Property="Focusable" Value="False" />
+         <Setter Property="AutomationProperties.Name" Value="{Binding ToolTip, RelativeSource={RelativeSource Self}}" />
          <Setter Property="MinWidth" Value="30" />
          <Setter Property="Height" Value="28" />
          <Setter Property="Margin" Value="1,0" />
@@ -116,6 +119,7 @@
                          ToolTip="Save a file that already has a name a moment after you stop typing" />
                <Separator />
                <MenuItem Command="local:MainWindow.ExportHtmlCommand" Header="_Export as HTML page…" />
+               <MenuItem Command="local:MainWindow.SavePdfCommand" Header="Save as _PDF…" />
                <MenuItem Command="local:MainWindow.ConvertFolderCommand" Header="_Convert folder to website…" />
                <Separator />
                <MenuItem Header="Choose _notes folder…" Click="ChooseNotesFolder_Click" />
@@ -133,6 +137,7 @@
                <MenuItem Command="SelectAll" />
                <Separator />
                <MenuItem Command="Find" Header="_Find…" InputGestureText="Ctrl+F" />
+               <MenuItem Command="Replace" Header="Find and _replace…" InputGestureText="Ctrl+H" />
             </MenuItem>
             <MenuItem Header="F_ormat">
                <MenuItem Command="local:MainWindow.BoldCommand" />
@@ -257,6 +262,14 @@
          </StatusBarItem>
       </StatusBar>
 
+      <!-- Message bar: what to do about a file that another program changed, or about text left behind by a crash. -->
+      <Border x:Name="MessageBar" DockPanel.Dock="Top" Visibility="Collapsed" Background="#FFF4CE" BorderBrush="#E8D48A" BorderThickness="0,0,0,1" Padding="12,6">
+         <DockPanel>
+            <StackPanel x:Name="MessageButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" />
+            <TextBlock x:Name="MessageText" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="13" Foreground="#3D3310" />
+         </DockPanel>
+      </Border>
+
       <!-- Outline | Editor | Preview -->
         <Grid>
             <Grid.ColumnDefinitions>
@@ -271,7 +284,7 @@
                 <TextBlock DockPanel.Dock="Top" Text="OUTLINE" FontSize="11" FontWeight="SemiBold" Foreground="#8A8A92" Margin="12,10,8,6" />
                 <TextBlock x:Name="OutlineEmpty" DockPanel.Dock="Top" Text="Headings (# Title) show up here." TextWrapping="Wrap"
                        FontSize="12" Foreground="#8A8A92" Margin="12,0,8,0" />
-                <ListBox x:Name="OutlineList" BorderThickness="0" Background="Transparent" FontSize="13" Padding="0,0,0,8"
+                <ListBox x:Name="OutlineList" AutomationProperties.Name="Outline" BorderThickness="0" Background="Transparent" FontSize="13" Padding="0,0,0,8"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="OutlineList_SelectionChanged">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
@@ -283,17 +296,161 @@
             </DockPanel>
             <GridSplitter x:Name="OutlineSplitter" Grid.Column="1" HorizontalAlignment="Stretch" Background="{StaticResource ChromeBorder}" />
 
-            <Grid x:Name="EditorPanel" Grid.Column="2">
-                <ae:TextEditor x:Name="Editor"
+            <Grid x:Name="EditorPanel" Grid.Column="2" PreviewKeyDown="EditorPanel_PreviewKeyDown">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- Find and replace. In a row of its own, so it covers neither the text nor the Ctrl+F box. -->
+                <Border x:Name="FindBar" Visibility="Collapsed" UseLayoutRounding="True" Background="#212126" BorderBrush="#34343C" BorderThickness="0,0,0,1" Padding="12,8,8,6"
+                        TextElement.Foreground="{StaticResource EditorForeground}" AutomationProperties.Name="Find and replace">
+                    <Border.CommandBindings>
+                        <CommandBinding Command="Find" Executed="FindInBar_Executed" />
+                    </Border.CommandBindings>
+                    <Border.Resources>
+                        <Style TargetType="TextBox">
+                            <Setter Property="Background" Value="{StaticResource EditorBackground}" />
+                            <Setter Property="Foreground" Value="{StaticResource EditorForeground}" />
+                            <Setter Property="CaretBrush" Value="{StaticResource EditorForeground}" />
+                            <Setter Property="BorderBrush" Value="#5A5F66" />
+                            <Setter Property="Padding" Value="4,3" />
+                            <Setter Property="Margin" Value="0,0,0,6" />
+                        </Style>
+                        <Style TargetType="Button">
+                            <Setter Property="Foreground" Value="{StaticResource EditorForeground}" />
+                            <Setter Property="Background" Value="#34343C" />
+                            <Setter Property="BorderBrush" Value="#5A5F66" />
+                            <Setter Property="Padding" Value="10,3" />
+                            <Setter Property="Margin" Value="0,0,6,4" />
+                            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                                                CornerRadius="4" Padding="{TemplateBinding Padding}">
+                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="#45454F" />
+                                            </Trigger>
+                                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="#6CB6FF" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                        <Style TargetType="CheckBox">
+                            <Setter Property="Foreground" Value="{StaticResource EditorForeground}" />
+                            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="CheckBox">
+                                        <StackPanel Orientation="Horizontal" Background="Transparent">
+                                            <Border x:Name="Box" Width="16" Height="16" CornerRadius="3" VerticalAlignment="Center"
+                                                    Background="{StaticResource EditorBackground}" BorderBrush="#5A5F66" BorderThickness="1">
+                                                <TextBlock x:Name="Mark" Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="11" Foreground="#6CB6FF"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Hidden" />
+                                            </Border>
+                                            <ContentPresenter Margin="6,0,0,0" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Mark" Property="Visibility" Value="Visible" />
+                                            </Trigger>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Box" Property="Background" Value="#45454F" />
+                                            </Trigger>
+                                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                                <Setter TargetName="Box" Property="BorderBrush" Value="#6CB6FF" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </Border.Resources>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Text="Find" Margin="0,4,8,0" />
+                        <TextBox x:Name="FindBox" Grid.Column="1" AutomationProperties.Name="Find" TextChanged="FindBox_Changed" />
+                        <TextBlock Grid.Row="1" Text="Replace with" Margin="0,4,8,0" />
+                        <TextBox x:Name="ReplaceBox" Grid.Row="1" Grid.Column="1" AutomationProperties.Name="Replace with" />
+                        <WrapPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2">
+                            <Button Content="Find next" Click="FindNext_Click" ToolTip="Find next (Enter)" />
+                            <Button Content="Replace" Click="Replace_Click" ToolTip="Replace this one and go to the next" />
+                            <Button Content="Replace all" Click="ReplaceAll_Click" />
+                            <CheckBox x:Name="MatchCaseBox" Content="Match case" VerticalAlignment="Center"
+                                      Margin="4,0,12,4" Checked="FindBox_Changed" Unchecked="FindBox_Changed" />
+                            <TextBlock x:Name="FindMessage" VerticalAlignment="Center" Margin="0,0,0,4" AutomationProperties.LiveSetting="Polite" />
+                        </WrapPanel>
+                        <Button Grid.Column="2" Content="&#x2715;" Margin="8,0,0,6" Padding="7,2" Click="CloseFindBar_Click"
+                                ToolTip="Close (Esc)" AutomationProperties.Name="Close find and replace" />
+                    </Grid>
+                </Border>
+
+                <ae:TextEditor x:Name="Editor" Grid.Row="1"
                            FontFamily="Cascadia Mono, Consolas" FontSize="15" Padding="14,12,8,0"
                            Background="{StaticResource EditorBackground}" Foreground="{StaticResource EditorForeground}"
                            LineNumbersForeground="{StaticResource EditorGutter}"
                            HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
-                           TextChanged="Editor_TextChanged" />
+                           TextChanged="Editor_TextChanged">
+                    <ae:TextEditor.ContextMenu>
+                        <ContextMenu Foreground="{StaticResource EditorForeground}">
+                            <!-- Windows' own template has a white strip on the left. -->
+                            <ContextMenu.Template>
+                                <ControlTemplate TargetType="ContextMenu">
+                                    <Border Background="#212126" BorderBrush="#5A5F66" BorderThickness="1" Padding="2">
+                                        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
+                                    </Border>
+                                </ControlTemplate>
+                            </ContextMenu.Template>
+                            <ContextMenu.Resources>
+                                <!-- The commands go to the text, wherever the focus was before. -->
+                                <Style TargetType="MenuItem">
+                                    <Setter Property="CommandTarget" Value="{Binding PlacementTarget.TextArea, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                </Style>
+                                <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator">
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="Separator">
+                                                <Border Height="1" Margin="8,4" Background="#45454F" />
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ContextMenu.Resources>
+                            <MenuItem Command="Cut" />
+                            <MenuItem Command="Copy" />
+                            <MenuItem Command="Paste" />
+                            <MenuItem Command="SelectAll" />
+                            <Separator />
+                            <MenuItem Command="local:MainWindow.BoldCommand" />
+                            <MenuItem Command="local:MainWindow.ItalicCommand" />
+                            <MenuItem Command="local:MainWindow.LinkCommand" />
+                            <Separator />
+                            <MenuItem Header="Heading _1" Command="local:MainWindow.HeadingCommand" CommandParameter="1" InputGestureText="Ctrl+1" />
+                            <MenuItem Header="Heading _2" Command="local:MainWindow.HeadingCommand" CommandParameter="2" InputGestureText="Ctrl+2" />
+                            <MenuItem Header="Heading _3" Command="local:MainWindow.HeadingCommand" CommandParameter="3" InputGestureText="Ctrl+3" />
+                        </ContextMenu>
+                    </ae:TextEditor.ContextMenu>
+                </ae:TextEditor>
                 <!-- Shown while the document is empty. -->
-                <StackPanel x:Name="EmptyHint" IsHitTestVisible="False" Margin="64,56,24,0" VerticalAlignment="Top">
-                    <TextBlock Text="Start typing…" FontSize="20" Foreground="#6A6F78" />
-                    <TextBlock FontSize="13" Foreground="#5A5F66" Margin="0,10,0,0" LineHeight="22" TextWrapping="Wrap">
+                <StackPanel x:Name="EmptyHint" Grid.Row="1" IsHitTestVisible="False" Margin="64,56,24,0" VerticalAlignment="Top">
+                    <TextBlock Text="Start typing…" FontSize="20" Foreground="#9AA0A8" />
+                    <TextBlock FontSize="13" Foreground="#8B9098" Margin="0,10,0,0" LineHeight="22" TextWrapping="Wrap">
                   Ctrl+T opens today's note · File → New from template for meetings, reports and to-do lists<LineBreak />
                   Lists continue when you press Enter · Tab and Shift+Tab nest them<LineBreak />
                   Paste a screenshot or drop an image to add it to the note
@@ -301,16 +458,12 @@
                 </StackPanel>
             </Grid>
 
-            <Grid Grid.Column="2" Background="#0F0F11">
+            <GridSplitter x:Name="PreviewSplitter" Grid.Column="3" HorizontalAlignment="Stretch" Background="#2A2A30" />
 
-                <GridSplitter x:Name="PreviewSplitter" Grid.Column="3" HorizontalAlignment="Stretch" Background="#2A2A30" />
-
-                <Grid x:Name="PreviewPanel" Grid.Column="4" Background="#0F0F11">
-
-                    <wv2:WebView2 x:Name="Preview" />
-                    <TextBlock x:Name="PreviewError" Visibility="Collapsed" TextWrapping="Wrap" Margin="24"
-                       Foreground="#F48771" VerticalAlignment="Center" HorizontalAlignment="Center" />
-                </Grid>
+            <Grid x:Name="PreviewPanel" Grid.Column="4" Background="#0F0F11">
+                <wv2:WebView2 x:Name="Preview" />
+                <TextBlock x:Name="PreviewError" Visibility="Collapsed" TextWrapping="Wrap" Margin="24"
+                           Foreground="#F48771" VerticalAlignment="Center" HorizontalAlignment="Center" />
             </Grid>
         </Grid>
     </DockPanel>

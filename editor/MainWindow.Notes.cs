@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using ICSharpCode.AvalonEdit;
 using ICSharpCode.AvalonEdit.Document;
 using Microsoft.Win32;
 
@@ -13,6 +14,7 @@ namespace Md2h.Editor;
 public sealed record OutlineItem (int Line, int Level, string Text) {
    public Thickness Indent => new ((Level - 1) * 14, 1, 0, 1);
    public FontWeight Weight => Level == 1 ? FontWeights.SemiBold : FontWeights.Normal;
+   public override string ToString () => Text; // what screen readers say
 }
 
 // Note-taking features: toolbar commands, list editing keys, images, auto-save, templates, outline, layout and zoom.
@@ -47,6 +49,8 @@ public partial class MainWindow {
       mAutoSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds (1.5) };
       mAutoSaveTimer.Tick += (_, _) => { mAutoSaveTimer.Stop (); AutoSave (); };
 
+      AvalonEditCommands.IndentSelection.InputGestures.Clear (); // it takes Ctrl+I before Italic sees it
+      SetupFindBar ();
       Editor.TextArea.PreviewKeyDown += Editor_PreviewKeyDown;
       Editor.PreviewMouseWheel += (_, e) => {
          if (Keyboard.Modifiers != ModifierKeys.Control) return;
@@ -54,7 +58,12 @@ public partial class MainWindow {
          e.Handled = true;
       };
       CommandManager.AddPreviewExecutedHandler (Editor.TextArea, (_, e) => {
-         if (e.Command == ApplicationCommands.Paste && TryPasteSpecial ()) e.Handled = true;
+         // Without text there is nothing left for the editor to paste.
+         if (e.Command == ApplicationCommands.Paste && (TryPasteSpecial () || !Clipboard.ContainsText ())) e.Handled = true;
+      });
+      // The editor itself only takes text and turns Paste off when a picture or a file was copied.
+      CommandManager.AddPreviewCanExecuteHandler (Editor.TextArea, (_, e) => {
+         if (e.Command == ApplicationCommands.Paste && (Clipboard.ContainsImage () || Clipboard.ContainsFileDropList ())) e.CanExecute = e.Handled = true;
       });
    }
    #endregion
@@ -62,20 +71,42 @@ public partial class MainWindow {
    #region Formatting -----------------------------------------------
    void Heading_Executed (object sender, ExecutedRoutedEventArgs e) {
       if (!int.TryParse (e.Parameter?.ToString (), out int level)) return;
-      var line = Editor.Document.GetLineByOffset (Editor.CaretOffset);
-      Editor.Document.Replace (line.Offset, line.Length, MarkdownEditing.SetHeading (Editor.Document.GetText (line), level));
-      Editor.CaretOffset = line.EndOffset;
+      var lines = SelectedLines ();
+      if (lines.Count == 1) ReplaceLine (lines[0], MarkdownEditing.SetHeading (Editor.Document.GetText (lines[0]), level));
+      else {
+         lines.RemoveAll (l => string.IsNullOrWhiteSpace (Editor.Document.GetText (l)));
+         var already = lines.FindAll (l => MarkdownEditing.IsHeading (Editor.Document.GetText (l), level));
+         if (already.Count < lines.Count) lines.RemoveAll (already.Contains); // only when all have it, it comes off
+         lines.Reverse ();
+         Editor.Document.BeginUpdate (); // one undo step
+         try {
+            foreach (var l in lines) Editor.Document.Replace (l.Offset, l.Length, MarkdownEditing.SetHeading (Editor.Document.GetText (l), level));
+         } finally { Editor.Document.EndUpdate (); }
+      }
       Editor.Focus ();
    }
 
-   // Bullets, numbers, tasks and quotes apply to every selected line; when all of them already have it, it comes off.
-   void LinePrefix_Executed (object sender, ExecutedRoutedEventArgs e) {
+   List<DocumentLine> SelectedLines () {
       var doc = Editor.Document;
       var first = doc.GetLineByOffset (Editor.SelectionStart);
       var last = doc.GetLineByOffset (Editor.SelectionStart + Editor.SelectionLength);
       if (last.LineNumber > first.LineNumber && Editor.SelectionStart + Editor.SelectionLength == last.Offset) last = last.PreviousLine;
       var lines = new List<DocumentLine> ();
       for (var l = first; l is not null && l.LineNumber <= last.LineNumber; l = l.NextLine) lines.Add (l);
+      return lines;
+   }
+
+   // Changes one line and leaves the caret where it was in the text.
+   void ReplaceLine (DocumentLine line, string updated) {
+      int column = MarkdownEditing.KeepColumn (Editor.Document.GetText (line), updated, Editor.CaretOffset - line.Offset);
+      Editor.Document.Replace (line.Offset, line.Length, updated);
+      Editor.Select (line.Offset + column, 0);
+   }
+
+   // Bullets, numbers, tasks and quotes apply to every selected line; when all of them already have it, it comes off.
+   void LinePrefix_Executed (object sender, ExecutedRoutedEventArgs e) {
+      var doc = Editor.Document;
+      var lines = SelectedLines ();
 
       bool Has (string text) {
          var p = MarkdownEditing.ParsePrefix (text);
@@ -104,10 +135,10 @@ public partial class MainWindow {
                else if (MarkdownEditing.ParsePrefix (text) is { IsQuote: false } p) updated = p.Indent + prefix + p.Content;
                else updated = text[..(text.Length - trimmed.Length)] + prefix + trimmed;
             }
-            doc.Replace (lines[i].Offset, lines[i].Length, updated);
+            if (lines.Count == 1) ReplaceLine (lines[i], updated);
+            else doc.Replace (lines[i].Offset, lines[i].Length, updated);
          }
       } finally { doc.EndUpdate (); }
-      if (lines.Count == 1) Editor.CaretOffset = lines[0].EndOffset;
       Editor.Focus ();
    }
 
@@ -121,31 +152,10 @@ public partial class MainWindow {
          Editor.Focus ();
          return;
       }
-      if (e.Command == CodeBlockCommand) {
-         var code = Editor.SelectionLength > 0 ? Editor.SelectedText.TrimEnd ('\r', '\n') : "";
-         if (Editor.SelectionLength > 0) Editor.Document.Remove (Editor.SelectionStart, Editor.SelectionLength);
-         InsertBlock ("```\n" + code + "\n```", caretInBlock: 4 + code.Length);
-         return;
-      }
-      if (e.Command == TableCommand) { InsertBlock (MarkdownEditing.Table (3, 2), caretInBlock: 2); Editor.SelectionLength = "Column 1".Length; return; }
-      if (e.Command == RuleCommand) InsertBlock ("---", caretInBlock: 3);
-   }
-
-   // Inserts a block on its own lines (after the current line if that has text) and puts the caret inside it.
-   void InsertBlock (string block, int caretInBlock) {
-      var doc = Editor.Document;
-      var line = doc.GetLineByOffset (Editor.CaretOffset);
-      var nl = NewLine (line);
-      block = block.Replace ("\n", nl);
-      caretInBlock += block[..Math.Min (block.Length, caretInBlock)].Count (c => c == '\n') * (nl.Length - 1);
-      int at;
-      string text;
-      if (doc.GetText (line).Trim ().Length == 0) { at = line.Offset; text = block; }
-      else { at = line.EndOffset; text = nl + nl + block; caretInBlock += 2 * nl.Length; }
-      if (line.NextLine is null || doc.GetText (line.NextLine).Trim ().Length > 0) text += nl;
-      doc.Insert (at, text);
-      Editor.Select (at + caretInBlock, 0);
-      Editor.Focus ();
+      if (e.Command == CodeBlockCommand) Apply (MarkdownEditing.CodeBlock (Editor.Text, Editor.SelectionStart, Editor.SelectionLength));
+      else if (e.Command == TableCommand)
+         Apply (MarkdownEditing.InsertBlock (Editor.Text, Editor.CaretOffset, MarkdownEditing.Table (3, 2), caret: 2, selected: "Column 1".Length));
+      else if (e.Command == RuleCommand) Apply (MarkdownEditing.InsertBlock (Editor.Text, Editor.CaretOffset, "---", caret: 4)); // on the next line
    }
 
    string NewLine (DocumentLine line) => TextUtilities.GetNewLineFromDocument (Editor.Document, line.LineNumber);
@@ -275,12 +285,19 @@ public partial class MainWindow {
    #endregion
 
    #region Auto-save, templates, today's note -----------------------
+   // Runs a moment after typing stops. What it may not save itself is kept as a draft: an untitled note, a file that
+   // changed or disappeared, or everything when auto-save is off.
    void AutoSave () {
-      if (!mSettings.AutoSave || mFilePath is null || !Editor.IsModified) return;
+      KeepDraft (); // first, so not even a power cut during the save can lose the text
+      if (!Editor.IsModified || !mSettings.AutoSave || mFile is null || mDiskState != DiskState.Same) return;
       try {
-         File.WriteAllText (mFilePath, Editor.Text);
-         Editor.IsModified = false;
-         SetStatus ($"Auto-saved {DateTime.Now:HH:mm}  ·  {mFilePath}");
+         var (state, saved) = mFile.Save (Editor.Text);
+         if (state == DiskState.Same) SetSaved (saved, $"Auto-saved {DateTime.Now:HH:mm}");
+         else if (state != DiskState.Busy) OnDiskState (state, saved);
+         else {
+            SetStatus ("Not saved yet: another program is using this file");
+            mAutoSaveTimer.Start (); // try again
+         }
       } catch (Exception ex) {
          SetStatus ("Auto-save failed: " + ex.Message);
       }
@@ -290,7 +307,6 @@ public partial class MainWindow {
 
    void NewFromTemplate (NoteTemplates.Template template) {
       if (!ConfirmDiscard ()) return;
-      mFilePath = null;
       var (text, caret) = NoteTemplates.Fill (template.Text, DateTime.Now);
       SetText (text);
       ShowEditor ();
@@ -316,7 +332,7 @@ public partial class MainWindow {
          MessageBox.Show (this, ex.Message, "Today's note", MessageBoxButton.OK, MessageBoxImage.Error);
          return;
       }
-      LoadFile (path);
+      if (!LoadFile (path)) return;
       ShowEditor ();
       Editor.CaretOffset = caret >= 0 ? caret : Editor.Document.TextLength;
       Editor.TextArea.Caret.BringCaretToView ();
@@ -468,15 +484,20 @@ public partial class MainWindow {
    void Shortcuts_Click (object sender, RoutedEventArgs e) => MessageBox.Show (this, """
       Notes
          Ctrl+T                     Today's note
-         Ctrl+N / Ctrl+O / Ctrl+S   New / Open / Save
+         Ctrl+N / Ctrl+O            New / Open
+         Ctrl+S / Ctrl+Shift+S      Save / Save as
+         Ctrl+F / Ctrl+H            Find / Find and replace (Enter: next one, Escape: close)
          F5                         Insert date and time
+         Ctrl+E                     Export as HTML page
 
       Formatting
-         Ctrl+B / Ctrl+I            Bold / Italic
+         Ctrl+B / Ctrl+I            Bold / Italic (the selection, or the word at the caret)
          Ctrl+Shift+X               Strikethrough
          Ctrl+Shift+D               Inline code
-         Ctrl+K                     Link (or paste a web address over selected text)
+         Ctrl+K                     Link (or paste a web address over selected text); in a link: select its address
          Ctrl+1 / 2 / 3             Heading 1 / 2 / 3
+         Same key again             Take the formatting off (not for links)
+         Right-click                Cut, copy, paste, bold, italic, link and headings
 
       Lists
          Ctrl+Shift+8 / 7 / 9       Bullets / Numbers / Tasks
@@ -492,7 +513,6 @@ public partial class MainWindow {
          Ctrl+Shift+1 / 2 / 3       Editor only / Editor and preview / Preview only
          Ctrl+Shift+O               Outline
          Ctrl+ + / - / 0            Zoom in / out / reset (or Ctrl+mouse wheel)
-         Ctrl+F                     Find
       """, "Keyboard shortcuts", MessageBoxButton.OK, MessageBoxImage.None);
    #endregion
 

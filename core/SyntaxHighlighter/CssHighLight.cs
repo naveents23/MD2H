@@ -92,13 +92,13 @@ namespace Md2h {
       // - Selectors (class, id, element) are tokenized as plain text.
       private static readonly Regex Tokenizer = new Regex (
           // Multi-line comment
-          @"(?<cm>/\*[\s\S]*?\*/)" +
+          @"(?<cm>/\*[\s\S]*?(?:\*/|\z))" +
           // Hex color: #RGB, #RRGGBB, or #RRGGBBAA
           @"|(?<hex>#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b)" +
           // RGB/RGBA color function
           @"|(?<rgb>rgba?\s*\([^)]*\))" +
           // CSS property name: identifier followed by colon
-          @"|(?<prop>\b[a-z\-]+(?=\s*:))" +
+          @"|(?<prop>(?<![\w\-])(?>[a-z\-]+)(?=\s*:))" +
           // String: "..." or '...'
           @"|(?<str>""[^""]*""|'[^']*')" +
           // Number with unit: digits, optional decimal, optional unit (px, em, rem, %, etc.)

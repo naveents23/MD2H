@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -32,13 +33,15 @@ internal sealed partial class InlineParser {
             case '<': AngleBracket (); break;
             case '&': Entity (); break;
             case '\n': Newline (); break;
-            case 'h' or 'w' when AtWordStart () && !InsideLinkText () && BareUrl (): break;
+            case 'h' or 'w' when AtWordStart () && mOpenLinks == 0 && BareUrl (): break;
             default: mText.Append (c); mPos++; break;
          }
       }
       FlushText ();
       ProcessEmphasis (0);
-      return Finish (mNodes);
+      var result = Finish (mNodes);
+      LimitNesting (result);
+      return result;
    }
    #endregion
 
@@ -53,7 +56,7 @@ internal sealed partial class InlineParser {
    // `code` — the closing run of backticks must have the same length as the opening run.
    void CodeSpan () {
       int len = RunLength (mPos, '`');
-      int search = mPos + len;
+      int search = mUnclosedTicks.Contains (len) ? mSrc.Length : mPos + len;
       while (search < mSrc.Length) {
          int open = mSrc.IndexOf ('`', search);
          if (open < 0) break;
@@ -67,13 +70,14 @@ internal sealed partial class InlineParser {
          }
          search = open + closeLen;
       }
+      mUnclosedTicks.Add (len);
       mText.Append ('`', len); mPos += len; // no closing run: plain backticks
    }
 
    void AngleBracket () {
       Match m;
       if ((m = AutolinkRx ().Match (mSrc, mPos)).Success) {
-         var url = m.Groups[1].Value;
+         var url = WebUtility.HtmlDecode (m.Groups[1].Value);
          AddNode (new LinkInline (url, null, [new TextInline (url)]));
       } else if ((m = EmailRx ().Match (mSrc, mPos)).Success) {
          var mail = m.Groups[1].Value;
@@ -93,15 +97,24 @@ internal sealed partial class InlineParser {
    bool BareUrl () {
       var m = BareUrlRx ().Match (mSrc, mPos);
       if (!m.Success) return false;
-      var url = m.Value;
-      // Trailing punctuation belongs to the sentence, not the link; so does an unbalanced ')'.
-      while (url.Length > 0 && "?!.,:*_~'\";".Contains (url[^1])) url = url[..^1];
-      while (url.EndsWith (')') && url.Count (ch => ch == ')') > url.Count (ch => ch == '(')) url = url[..^1];
-      if (url.Length <= 4 || url == "www." ) return false;
+      int end = mPos + m.Length;
+      // Trailing punctuation belongs to the sentence, not the link; so does an unbalanced ')' or an entity like &quot;
+      while (end > mPos && "?!.,:*_~'\";".Contains (mSrc[end - 1])) end = EntityStart (end) ?? end - 1;
+      var link = mSrc.AsSpan (mPos, end - mPos);
+      for (int extra = link.Count (')') - link.Count ('('); extra > 0 && mSrc[end - 1] == ')'; extra--) end--;
+      if (end - mPos <= 4) return false;
+      var url = WebUtility.HtmlDecode (mSrc[mPos..end]);
       var href = url.StartsWith ("www.", StringComparison.OrdinalIgnoreCase) ? "http://" + url : url;
       AddNode (new LinkInline (href, null, [new TextInline (url)]));
-      mPos += url.Length;
+      mPos = end;
       return true;
+   }
+
+   // Where the entity that ends at the given position starts; null if none ends there.
+   int? EntityStart (int end) {
+      if (mSrc[end - 1] != ';') return null;
+      int amp = mSrc.LastIndexOf ('&', end - 1, Math.Min (end - mPos, 34)); // 34: the longest entity EntityRx allows
+      return amp >= 0 && EntityRx ().Match (mSrc, amp) is { Success: true } m && amp + m.Length == end ? amp : null;
    }
 
    // A newline is a soft break, or a hard break when the line ended with two or more spaces.
@@ -191,6 +204,7 @@ internal sealed partial class InlineParser {
       int len = image ? 2 : 1;
       var node = AddNode (new TextInline (image ? "![" : "["));
       mBrackets.Add (new Bracket (node, image, mDelims.Count, mPos + len));
+      if (!image) mOpenLinks++;
       mPos += len;
    }
 
@@ -198,28 +212,30 @@ internal sealed partial class InlineParser {
       FlushText ();
       if (mBrackets.Count == 0) { mText.Append (']'); mPos++; return; }
       var b = mBrackets[^1];
-      if (!b.Active) { mBrackets.RemoveAt (mBrackets.Count - 1); mText.Append (']'); mPos++; return; }
+      mBrackets.RemoveAt (mBrackets.Count - 1);
+      if (!b.Active) { mText.Append (']'); mPos++; return; }
+      if (!b.Image) mOpenLinks--;
 
-      string label = mSrc[b.SrcStart..mPos];
       int after = mPos + 1;
       string? url = null, title = null;
       int end = after;
       if (Peek (1) == '(' && TryLinkTail (after, out var u, out var t, out var e)) { url = u; title = t; end = e; }
       if (url is null) {
          // Reference link: [text][label], [label][] or [label]
-         string refLabel = label;
-         int refEnd = after;
+         int labelStart = b.SrcStart, labelEnd = mPos, refEnd = after;
          if (Peek (1) == '[') {
             int close = mSrc.IndexOf (']', after + 1);
             if (close > 0) {
-               var inner = mSrc[(after + 1)..close];
-               if (inner.Length > 0) refLabel = inner;
+               if (close > after + 1) { labelStart = after + 1; labelEnd = close; }
                refEnd = close + 1;
             }
          }
-         if (mRefs.TryGetValue (LinkReference.Normalize (refLabel), out var r)) { url = r.Url; title = r.Title; end = refEnd; }
+         // CommonMark allows 999 characters in a label; without the limit "[[[[...]]]]" would copy the text over and over.
+         if (labelEnd - labelStart < 1000 && mRefs.TryGetValue (LinkReference.Normalize (mSrc[labelStart..labelEnd]), out var r)) {
+            url = r.Url; title = r.Title; end = refEnd;
+         }
       }
-      if (url is null) { mBrackets.RemoveAt (mBrackets.Count - 1); mText.Append (']'); mPos++; return; }
+      if (url is null) { mText.Append (']'); mPos++; return; }
 
       ProcessEmphasis (b.DelimBottom);
       var children = new List<Inline> ();
@@ -232,8 +248,10 @@ internal sealed partial class InlineParser {
       Inline link = b.Image ? new ImageInline (url, title, Finish (children)) : new LinkInline (url, title, Finish (children));
       mNodes.AddAfter (b.Node, link);
       mNodes.Remove (b.Node);
-      mBrackets.RemoveAt (mBrackets.Count - 1);
-      if (!b.Image) foreach (var outer in mBrackets) if (!outer.Image) outer.Active = false; // no links inside links
+      if (!b.Image) { // no links inside links
+         for (int k = mBrackets.Count - 1; mOpenLinks > 0; k--)
+            if (mBrackets[k] is { Image: false, Active: true } outer) { outer.Active = false; mOpenLinks--; }
+      }
       mPos = end;
    }
 
@@ -252,7 +270,7 @@ internal sealed partial class InlineParser {
             char c = mSrc[i];
             if (c == '\\' && i + 1 < mSrc.Length) { i++; continue; }
             if (char.IsWhiteSpace (c)) break;
-            if (c == '(') depth++;
+            if (c == '(') { if (++depth > 32) return false; } // the limit cmark uses; keeps "[a]([a]([a](..." fast
             else if (c == ')') { if (depth == 0) break; depth--; }
          }
          url = mSrc[start..i];
@@ -262,7 +280,10 @@ internal sealed partial class InlineParser {
       if (i < mSrc.Length && i > beforeTitle && mSrc[i] is '"' or '\'' or '(') {
          char closeCh = mSrc[i] == '(' ? ')' : mSrc[i];
          int close = i + 1;
-         while (close < mSrc.Length && mSrc[close] != closeCh) close += mSrc[close] == '\\' ? 2 : 1;
+         while (close < mSrc.Length && mSrc[close] != closeCh) {
+            if (closeCh == ')' && mSrc[close] == '(') return false; // not allowed in a (title) unless escaped
+            close += mSrc[close] == '\\' ? 2 : 1;
+         }
          if (close >= mSrc.Length) return false;
          title = Unescape (mSrc[(i + 1)..close]);
          i = SkipWhite (close + 1);
@@ -289,32 +310,62 @@ internal sealed partial class InlineParser {
    // Turns leftover delimiter runs back into text and merges neighbouring text nodes.
    static List<Inline> Finish (IEnumerable<Inline> nodes) {
       var result = new List<Inline> ();
+      var text = new StringBuilder ();
       foreach (var node in nodes) {
-         Inline n = node is DelimRun d ? new TextInline (new string (d.Ch, d.Count)) : node;
-         if (n is TextInline { Text.Length: 0 }) continue;
-         if (n is TextInline t && result.Count > 0 && result[^1] is TextInline prev) prev.Text += t.Text;
-         else result.Add (n is TextInline tx ? new TextInline (tx.Text) : n);
+         if (node is DelimRun d) text.Append (d.Ch, d.Count);
+         else if (node is TextInline t) text.Append (t.Text);
+         else { AddText (); result.Add (node); }
       }
+      AddText ();
       return result;
+
+      void AddText () {
+         if (text.Length == 0) return;
+         result.Add (new TextInline (text.ToString ()));
+         text.Clear ();
+      }
    }
 
-   static string Unescape (string s) => EscapeRx ().Replace (s, "$1");
+   // Removes formatting nested deeper than MaxNesting and keeps its text. No recursion here: the tree may still be very deep.
+   static void LimitNesting (List<Inline> inlines) {
+      var open = new Stack<(List<Inline> Inlines, int Depth)> ([(inlines, 0)]);
+      while (open.TryPop (out var o)) {
+         if (o.Depth < BlockParser.MaxNesting) {
+            foreach (var n in o.Inlines) if (Children (n) is { } children) open.Push ((children, o.Depth + 1));
+            continue;
+         }
+         var rest = new Stack<Inline> (Enumerable.Reverse (o.Inlines));
+         o.Inlines.Clear ();
+         while (rest.TryPop (out var n)) {
+            if (Children (n) is not { } children) o.Inlines.Add (n);
+            else for (int i = children.Count - 1; i >= 0; i--) rest.Push (children[i]);
+         }
+      }
+
+      static List<Inline>? Children (Inline n) => n switch {
+         EmphasisInline e => e.Children, StrikeInline s => s.Children, LinkInline l => l.Children, ImageInline img => img.Alt, _ => null
+      };
+   }
+
+   /// <summary>Replaces backslash escapes and entities in a link address or title with the characters they stand for.</summary>
+   public static string Unescape (string s) =>
+      EscapeRx ().Replace (s, m => m.Groups[1].Success ? m.Groups[1].Value : WebUtility.HtmlDecode (m.Value));
 
    char Peek (int offset) => mPos + offset < mSrc.Length ? mSrc[mPos + offset] : '\0';
    int RunLength (int at, char c) { int n = 0; while (at + n < mSrc.Length && mSrc[at + n] == c) n++; return n; }
    int SkipWhite (int i) { while (i < mSrc.Length && char.IsWhiteSpace (mSrc[i])) i++; return i; }
    void SkipSpaces () { while (mPos < mSrc.Length && mSrc[mPos] == ' ') mPos++; }
    bool AtWordStart () => mPos == 0 || char.IsWhiteSpace (mSrc[mPos - 1]) || "(*_~".Contains (mSrc[mPos - 1]);
-   bool InsideLinkText () => mBrackets.Any (b => b.Active && !b.Image);
    static bool IsWhite (char c) => char.IsWhiteSpace (c);
    static bool IsPunct (char c) => char.IsPunctuation (c) || char.IsSymbol (c);
 
    [GeneratedRegex (@"\G<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*)>")] private static partial Regex AutolinkRx ();
    [GeneratedRegex (@"\G<([a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*)>")] private static partial Regex EmailRx ();
    [GeneratedRegex (@"\G(?:<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s""'=<>`]+|'[^']*'|""[^""]*""))?)*\s*/?>|</[A-Za-z][A-Za-z0-9-]*\s*>|<!--[\s\S]*?-->)")] private static partial Regex HtmlTagRx ();
-   [GeneratedRegex (@"\G&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")] private static partial Regex EntityRx ();
+   const string EntityPattern = "&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});";
+   [GeneratedRegex (@"\G" + EntityPattern)] private static partial Regex EntityRx ();
    [GeneratedRegex (@"\G(?:https?://|www\.)[^\s<]+", RegexOptions.IgnoreCase)] private static partial Regex BareUrlRx ();
-   [GeneratedRegex (@"\\([!-/:-@\[-`{-~])")] private static partial Regex EscapeRx ();
+   [GeneratedRegex (@"\\([!-/:-@\[-`{-~])|" + EntityPattern)] private static partial Regex EscapeRx ();
    #endregion
 
    #region Private types and fields ---------------------------------
@@ -341,6 +392,8 @@ internal sealed partial class InlineParser {
    readonly LinkedList<Inline> mNodes = new ();
    readonly List<Delimiter> mDelims = [];
    readonly List<Bracket> mBrackets = [];
+   int mOpenLinks;                                    // how many '[' in mBrackets can still become a link
+   readonly HashSet<int> mUnclosedTicks = [];         // lengths of ` runs that have no closing run in the rest of the text
    readonly StringBuilder mText = new ();
    int mPos;
    #endregion

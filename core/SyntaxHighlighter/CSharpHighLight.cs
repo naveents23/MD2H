@@ -43,8 +43,8 @@ namespace Md2h {
 
             // Classification by named capture groups:
             // cm: line/multi-line comments
-            // str: string literals (including verbatim strings) and chr: char literals
-            // num: numeric literals (basic form)
+            // str: string literals (including verbatim and raw strings) and chr: char literals
+            // num: numeric literals (hex, binary, suffixes and _ included)
             // pun: punctuation/operators
             // id: identifiers → further classified into kw/type/pln
             if (m.Groups["cm"].Success || m.Groups["mlcm"].Success) cls = nameof (EToken.cm);
@@ -76,9 +76,10 @@ namespace Md2h {
       // Tokenizer definition:
       // - cm: single-line comments //... up to newline
       // - mlcm: multi-line comments /* ... */
-      // - str: string literals "..." and verbatim strings @"..." (handles doubled quotes)
-      // - chr: char literals 'a', escaped forms '\n', etc.
-      // - num: simple numbers (integers or decimals) — extend as needed for suffixes
+      // - str: raw strings """...""", verbatim strings @"..." (handles doubled quotes) and normal strings "...",
+      //   which handle \" and end at the end of the line at the latest
+      // - chr: char literals 'a', escaped forms '\n', '\u00e4', etc.
+      // - num: integers, decimals, 0xFF, 0b1010, with _ and suffixes
       // - id: identifiers (alphanumeric + underscore, starting with letter or underscore)
       // - pun: punctuation and operators (balanced set for typical C# code)
       //
@@ -89,13 +90,19 @@ namespace Md2h {
           // Single-line comment
           @"(?<cm>//[^\r\n]*)" +
           // Multi-line comment
-          @"|(?<mlcm>/\*[\s\S]*?\*/)" +
-          // String literal and verbatim string literal (@"..."), supports "" escaping in verbatim strings
-          @"|(?<str>@?""(?:[^""]|"""")*"")" +
+          @"|(?<mlcm>/\*[\s\S]*?(?:\*/|\z))" +
+          // Raw string literal: closed by as many quotes as opened it
+          @"|(?<str>\$*(?<q>""{3,})[\s\S]*?(?:\k<q>(?!"")|\z)" +
+          // Verbatim string literal (@"..."), supports "" escaping
+          @"|(?:\$@|@\$?)""(?:[^""]|"""")*""" +
+          // Interpolated string literal; the code inside { } may hold strings of its own
+          @"|\$""(?:\\.|\{\{|\{(?:[^{}""\r\n]|""(?:\\.|[^""\\\r\n])*"")*\}|[^""\\\r\n])*""?" +
+          // Normal string literal
+          @"|""(?:\\.|[^""\\\r\n])*""?)" +
           // Char literal: single character or escape sequence
-          @"|(?<chr>'(?:\\.|[^'\\])')" +
-          // Number: integer or decimal (basic)
-          @"|(?<num>\b\d+(?:\.\d+)?\b)" +
+          @"|(?<chr>'(?:\\.[0-9a-fA-F]{0,8}|[^'\\\r\n])')" +
+          // Number: hex, binary, integer or decimal, with _ and suffixes
+          @"|(?<num>\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)[fFdDmMuUlL]*\b)" +
           // Identifier
           @"|(?<id>\b[_A-Za-z][_A-Za-z0-9]*\b)" +
           // Punctuation/operators
@@ -120,8 +127,11 @@ namespace Md2h {
             "true","false","null",
             "in","out","ref","params","yield",
             "async","await",
-            // Add more language keywords as desired:
-            "operator","implicit","explicit","partial","record"
+            "operator","implicit","explicit","partial","record",
+            "abstract","virtual","override","sealed","extern","event","delegate",
+            "is","as","typeof","nameof","sizeof","goto","lock","fixed","unsafe","stackalloc","checked","unchecked","volatile",
+            // Only keywords in some places, but rarely used as names:
+            "get","set","init","required","where","when","not","and","or","with"
         };
 
       /// <summary>

@@ -33,21 +33,14 @@ namespace Md2h {
 
       // Tokenizer (named capture groups)
       // Notes:
-      // - tmpl: template literal (basic, non-nesting-aware). Handles escaped backticks.
-      // - str: "..." or '...' (handles escapes).
+      // - cm, mlcm, tmpl, str, regex: see UtilsSynHL.JsLiterals.
       // - dec: @Decorator (captures the whole token, e.g., @Component, @Input).
       // - num: decimal/hex/bin/oct/BigInt with underscores and exponent (pragmatic).
       // - id: identifiers ($ and _ allowed).
       // - pun: punctuation/operators (single char; multi-char operators tokenize as multiple).
       private static readonly Regex Tokenizer = new Regex (
-          // single-line comment
-          @"(?<cm>//[^\r\n]*)" +
-          // multi-line comment
-          @"|(?<mlcm>/\*[\s\S]*?\*/)" +
-          // template literal `...` (non-greedy, handles \`)
-          @"|(?<tmpl>`(?:\\.|[^\\`])*`)" +
-          // strings: "..." or '...'
-          @"|(?<str>""(?:\\.|[^""\\])*""|'(?:\\.|[^'\\])*')" +
+          // comments, template literals, strings and regular expressions
+          UtilsSynHL.JsLiterals +
           // decorator: @Name
           @"|(?<dec>@[$A-Za-z_][$A-Za-z0-9_]*)" +
           // numbers: decimal, hex, bin, oct, BigInt (n), underscores, optional exponent
@@ -70,8 +63,7 @@ namespace Md2h {
                sb.Append (UtilsSynHL.HtmlEncode (source.Substring (last, m.Index - last)));
             }
 
-            var token = m.Value.TrimEnd ();
-            sb.Append (UtilsSynHL.Wrap (token, DetermineClass (m, token)));
+            sb.Append (UtilsSynHL.Wrap (m.Value, DetermineClass (m, m.Value)));
 
             last = m.Index + m.Length;
          }
@@ -89,7 +81,7 @@ namespace Md2h {
          if (m.Groups["str"].Success) return EToken.str;
          if (m.Groups["dec"].Success) return EToken.dec;
          if (m.Groups["num"].Success) return EToken.num;
-         if (m.Groups["pun"].Success) return EToken.pun;
+         if (m.Groups["regex"].Success || m.Groups["pun"].Success) return EToken.pun;
 
          if (m.Groups["id"].Success) {
             if (Keywords.Contains (token)) return EToken.kw;
